@@ -153,19 +153,21 @@ static void SaveStateIni() {
 static void EnsureTrayIcon(bool show) {
     if (show && !g_app.trayAdded) {
         if (!g_app.trayIcon) {
-            // Create a crisp 16x16 purple square-badge icon via GDI+
-            Gdiplus::Bitmap bmp(16, 16, PixelFormat32bppARGB);
-            Gdiplus::Graphics g(&bmp);
-            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            Gdiplus::GraphicsPath p; keyveil::AddRoundRect(p, 1, 1, 14, 14, 4);
-            Gdiplus::SolidBrush bg(Gdiplus::Color(255, 138, 92, 224));
-            g.FillPath(&bg, &p);
-            Gdiplus::FontFamily ff(L"Segoe UI");
-            Gdiplus::Font f(&ff, 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-            Gdiplus::SolidBrush tb(Gdiplus::Color(255, 255, 232, 160));
-            Gdiplus::StringFormat cf; cf.SetAlignment(Gdiplus::StringAlignmentCenter); cf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-            g.DrawString(L"K", 1, &f, Gdiplus::RectF(0, 0, 16, 16), &cf, &tb);
-            bmp.GetHICON(&g_app.trayIcon);
+            g_app.trayIcon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+            if (!g_app.trayIcon) {
+                Gdiplus::Bitmap bmp(16, 16, PixelFormat32bppARGB);
+                Gdiplus::Graphics g(&bmp);
+                g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+                Gdiplus::GraphicsPath p; keyveil::AddRoundRect(p, 1, 1, 14, 14, 4);
+                Gdiplus::SolidBrush bg(Gdiplus::Color(255, 138, 92, 224));
+                g.FillPath(&bg, &p);
+                Gdiplus::FontFamily ff(L"Segoe UI");
+                Gdiplus::Font f(&ff, 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+                Gdiplus::SolidBrush tb(Gdiplus::Color(255, 255, 232, 160));
+                Gdiplus::StringFormat cf; cf.SetAlignment(Gdiplus::StringAlignmentCenter); cf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+                g.DrawString(L"K", 1, &f, Gdiplus::RectF(0, 0, 16, 16), &cf, &tb);
+                bmp.GetHICON(&g_app.trayIcon);
+            }
         }
         NOTIFYICONDATAW nid{ sizeof(nid) };
         nid.hWnd = g_app.hwnd;
@@ -173,7 +175,7 @@ static void EnsureTrayIcon(bool show) {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAYICON;
         nid.hIcon = g_app.trayIcon;
-        wcscpy_s(nid.szTip, L"Keyveil 键位魔导书 (右键菜单 / Alt+/ 全览)");
+        wcscpy_s(nid.szTip, L"Keyveil · 单击打开 / 右键菜单 (Alt+/)");
         Shell_NotifyIconW(NIM_ADD, &nid);
         g_app.trayAdded = true;
     } else if (!show && g_app.trayAdded) {
@@ -317,7 +319,7 @@ static std::wstring MakeSafeSlug(const std::wstring& title) {
 }
 
 static void ProcessArgs(int argc, wchar_t** argv, bool isIpc) {
-    bool hasToggle = false, hasHide = false, hasShow = false, hasQuit = false, hasWatch = false;
+    bool hasToggle = false, hasHide = false, hasShow = false, hasQuit = false, hasWatch = false, hasOneshot = false, hasTray = false;
     std::wstring sheetArg, followArg, dirArg;
 
     for (int i = 1; i < argc; ++i) {
@@ -327,6 +329,8 @@ static void ProcessArgs(int argc, wchar_t** argv, bool isIpc) {
         else if (a == L"--show") hasShow = true;
         else if (a == L"--quit" || a == L"-q") hasQuit = true;
         else if (a == L"--watch" || a == L"-w") hasWatch = true;
+        else if (a == L"--tray") hasTray = true;
+        else if (a == L"--oneshot") hasOneshot = true;
         else if (a == L"--used-only") g_app.render.usedKeysOnly = true;
         else if (a == L"--all-keys") g_app.render.usedKeysOnly = false;
         else if ((a == L"--sheet" || a == L"-s" || a == L"-f" || a == L"--file") && i + 1 < argc) sheetArg = argv[++i];
@@ -347,7 +351,11 @@ static void ProcessArgs(int argc, wchar_t** argv, bool isIpc) {
         if (g_app.runMode == RunMode::Standalone) g_app.runMode = RunMode::Daemon;
         EnsureTrayIcon(true);
     }
-    if (!followArg.empty()) {
+    if (hasTray && !hasOneshot) {
+        if (g_app.runMode == RunMode::Standalone) g_app.runMode = RunMode::Daemon;
+        EnsureTrayIcon(true);
+    }
+    if (!followArg.empty() && !(isIpc && g_app.runMode == RunMode::Daemon)) {
         g_app.runMode = RunMode::FollowExe;
         g_app.followExe = keyveil::ToLower(followArg);
         g_app.followSeen = false;
@@ -389,6 +397,11 @@ static void ProcessArgs(int argc, wchar_t** argv, bool isIpc) {
         return;
     }
     if (hasShow || !isIpc) {
+        // Default launch without --oneshot enters lightweight Daemon tray mode (like WindSend)
+        if (!hasOneshot && g_app.runMode == RunMode::Standalone) {
+            g_app.runMode = RunMode::Daemon;
+            EnsureTrayIcon(true);
+        }
         if (hasWatch && !hasShow) { g_app.render.browseMode = false; HideOverlay(); return; }
         g_app.render.browseMode = true;
         g_app.render.scrollY = 0;
@@ -548,7 +561,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TRAYICON:
         if (lp == WM_RBUTTONUP) ShowTrayMenu();
-        else if (lp == WM_LBUTTONDBLCLK) { g_app.render.browseMode = true; ShowOverlay(true); }
+        else if (lp == WM_LBUTTONUP) {
+            if (g_app.visible && g_app.render.browseMode) HideOverlay();
+            else { LoadAllSheets(true); g_app.render.browseMode = true; g_app.render.scrollY = 0; ShowOverlay(true); }
+        }
         return 0;
     case WM_HOTKEY:
         if (wp == kHotKeyToggleBrowse) {

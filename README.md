@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" width="112" alt="Keyveil Icon" />
+</p>
+
 # Keyveil
 
 > 轻量、零依赖的 Windows 原生 **可视化键位浮层 + 键鼠/手柄透视图 + 出招表** 工具（Key + Veil）。
