@@ -614,7 +614,7 @@
     inset: unset;
     top: 48px;
     right: 16px;
-    width: 288px;
+    width: 318px;
     border-radius: 10px;
     background: rgba(28, 28, 31, 0.96);
     border: 1px solid rgba(255, 255, 255, 0.12);
@@ -644,6 +644,24 @@
     font-size: 11.5px;
     color: var(--text-1);
     cursor: pointer;
+  }
+  .pop-range-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .pop-range {
+    width: 96px;
+    accent-color: #d9dadf;
+    cursor: pointer;
+  }
+  .pop-val {
+    width: 34px;
+    text-align: right;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-2);
   }
   .pop-switch {
     position: relative;
@@ -983,6 +1001,26 @@
   </div>
   <div class="pop-row">
     <div>
+      <div>游戏浮层透明度</div>
+      <div class="pop-sub">F8 解锁时也可滚轮调节</div>
+    </div>
+    <div class="pop-range-wrap">
+      <input class="pop-range" id="rngHudOp" type="range" min="30" max="100" value="89" />
+      <span class="pop-val" id="valHudOp">89%</span>
+    </div>
+  </div>
+  <div class="pop-row">
+    <div>
+      <div>主面板不透明度</div>
+      <div class="pop-sub">调低可增强毛玻璃通透感</div>
+    </div>
+    <div class="pop-range-wrap">
+      <input class="pop-range" id="rngPanelOp" type="range" min="45" max="98" value="78" />
+      <span class="pop-val" id="valPanelOp">78%</span>
+    </div>
+  </div>
+  <div class="pop-row">
+    <div>
       <div>自动切游</div>
       <div class="pop-sub">切窗口自动切换游戏键位</div>
     </div>
@@ -1174,6 +1212,8 @@ let state = {
   pageIdx: 0,
   hudStyle: 0,
   kbLayout: 68,
+  panelAlpha: 78,
+  hudOpacity: 89,
   watchAuto: false,
   peekKeyMode: 0,
   unlockedMove: false,
@@ -1481,6 +1521,13 @@ function render() {
   }
 
   // Settings popover sync
+  const pa = Math.max(45, Math.min(98, Number(state.panelAlpha || 78)));
+  const ho = Math.max(30, Math.min(100, Number(state.hudOpacity || 89)));
+  document.documentElement.style.setProperty('--bg-win', `rgba(24, 24, 27, ${(pa / 100).toFixed(2)})`);
+  document.getElementById('rngPanelOp').value = String(pa);
+  document.getElementById('valPanelOp').textContent = `${pa}%`;
+  document.getElementById('rngHudOp').value = String(ho);
+  document.getElementById('valHudOp').textContent = `${ho}%`;
   document.getElementById('selKbLayout').value = String(kbLayout);
   document.getElementById('selHudStyle').value = String(state.hudStyle || 0);
   document.getElementById('swWatch').classList.toggle('on', !!state.watchAuto);
@@ -1631,6 +1678,19 @@ document.getElementById('dlgMove').addEventListener('close', (e) => {
 
 // Settings popover handlers
 document.getElementById('selHudStyle').onchange = (e) => post({ type: 'setPref', key: 'hudStyle', value: Number(e.target.value) });
+document.getElementById('rngHudOp').oninput = (e) => {
+  const v = Number(e.target.value);
+  state.hudOpacity = v;
+  document.getElementById('valHudOp').textContent = `${v}%`;
+  post({ type: 'setPref', key: 'hudOpacity', value: v });
+};
+document.getElementById('rngPanelOp').oninput = (e) => {
+  const v = Number(e.target.value);
+  state.panelAlpha = v;
+  document.getElementById('valPanelOp').textContent = `${v}%`;
+  document.documentElement.style.setProperty('--bg-win', `rgba(24, 24, 27, ${(v / 100).toFixed(2)})`);
+  post({ type: 'setPref', key: 'panelAlpha', value: v });
+};
 document.getElementById('swWatch').onclick = () => post({ type: 'setPref', key: 'watchAuto', value: !state.watchAuto });
 document.getElementById('selPeek').onchange = (e) => post({ type: 'setPref', key: 'peekKeyMode', value: Number(e.target.value) });
 document.getElementById('swUnlock').onclick = () => post({ type: 'setPref', key: 'unlockedMove', value: !state.unlockedMove });

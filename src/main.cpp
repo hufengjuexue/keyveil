@@ -116,6 +116,7 @@ static void LoadStateIni() {
         while (!v.empty() && (v.back() == '\r' || v.back() == '\n')) v.pop_back();
         if (k == "hudStyle") g_st.hudStyle = atoi(v.c_str());
         else if (k == "kbLayout") g_st.kbLayout = atoi(v.c_str());
+        else if (k == "panelAlpha") g_st.panelAlpha = (std::max)(45, (std::min)(98, atoi(v.c_str())));
         else if (k == "watchAuto") g_st.watchAuto = (v == "1");
         else if (k == "peekKeyMode") g_st.peekKeyMode = atoi(v.c_str());
         else if (k == "sheetOrder") {
@@ -141,6 +142,7 @@ static void SaveStateIni() {
     if (!fout) return;
     fout << "hudStyle=" << g_st.hudStyle << "\n";
     fout << "kbLayout=" << g_st.kbLayout << "\n";
+    fout << "panelAlpha=" << g_st.panelAlpha << "\n";
     fout << "watchAuto=" << (g_st.watchAuto ? 1 : 0) << "\n";
     fout << "peekKeyMode=" << g_st.peekKeyMode << "\n";
     if (!g_sheetOrder.empty()) {
@@ -318,12 +320,21 @@ static void RemoveTrayIcon() {
 // WebView2 Main Panel <-> C++ JSON Bridge
 // =========================================================================
 static std::string BuildStateJson() {
+    int curHudOp = 228;
+    if (!g_sheets.empty() && g_st.selectedIdx >= 0 && g_st.selectedIdx < (int)g_sheets.size()) {
+        auto it = g_st.posPrefs.find(g_sheets[g_st.selectedIdx].id);
+        if (it != g_st.posPrefs.end()) curHudOp = it->second.opacity;
+    }
+    int curHudPct = (std::max)(30, (std::min)(100, (int)(curHudOp * 100 / 255)));
+
     std::ostringstream os;
     os << "{\"type\":\"state\""
        << ",\"selectedIdx\":" << g_st.selectedIdx
        << ",\"pageIdx\":" << g_st.pageIdx
        << ",\"hudStyle\":" << g_st.hudStyle
        << ",\"kbLayout\":" << g_st.kbLayout
+       << ",\"panelAlpha\":" << g_st.panelAlpha
+       << ",\"hudOpacity\":" << curHudPct
        << ",\"watchAuto\":" << (g_st.watchAuto ? "true" : "false")
        << ",\"peekKeyMode\":" << g_st.peekKeyMode
        << ",\"unlockedMove\":" << (g_st.unlockedMove ? "true" : "false")
@@ -585,11 +596,16 @@ static void HandlePanelMessage(const std::string& jsonStr) {
         std::string k = msg.str("key");
         if (k == "hudStyle") g_st.hudStyle = msg.num("value", 0);
         else if (k == "kbLayout") g_st.kbLayout = msg.num("value", 68);
+        else if (k == "panelAlpha") g_st.panelAlpha = (std::max)(45, (std::min)(98, msg.num("value", 78)));
+        else if (k == "hudOpacity" && !g_sheets.empty()) {
+            int pct = (std::max)(30, (std::min)(100, msg.num("value", 89)));
+            g_st.posPrefs[g_sheets[g_st.selectedIdx].id].opacity = (std::max)(76, (std::min)(255, pct * 255 / 100));
+        }
         else if (k == "watchAuto") g_st.watchAuto = msg.flag("value", false);
         else if (k == "peekKeyMode") g_st.peekKeyMode = msg.num("value", 0);
         else if (k == "unlockedMove") g_st.unlockedMove = msg.flag("value", false);
         SaveStateIni();
-        PushStateToPanel();
+        if (k != "panelAlpha" && k != "hudOpacity") PushStateToPanel();
         if (g_hudVisible) RenderHud();
         return;
     }
@@ -929,6 +945,7 @@ static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 pref.opacity = (std::max)(80, (std::min)(255, pref.opacity + (delta > 0 ? 15 : -15)));
                 SaveStateIni();
                 RenderHud();
+                PushStateToPanel();
                 return 0;
             }
             break;

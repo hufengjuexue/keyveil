@@ -25,6 +25,7 @@ struct HudState {
     int pageIdx = 0;
     int hudStyle = 0; // 0 = KeyClu minimal sheet, 1 = OverKeys frameless keycaps
     int kbLayout = 68; // 68 = 65% (68-key), 84 = 75% (84-key)
+    int panelAlpha = 78; // 45..98 (%)
     bool unlockedMove = false;
     bool watchAuto = false;
     int peekKeyMode = 0; // 0=off, 1=~, 2=LAlt, 3=CapsLock
