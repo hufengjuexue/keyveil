@@ -1,1 +1,2 @@
 1 ICON "keyveil.ico"
+101 RCDATA "../src/ui/index.html"

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <filesystem>
 #include <windows.h>
 
 namespace keyveil {
@@ -100,6 +101,18 @@ inline std::wstring NormalizeKeyId(const std::wstring& raw) {
         {L"侧键前", L"mouseside2"}, {L"侧前", L"mouseside2"}, {L"xbutton2", L"mouseside2"}, {L"mouse5", L"mouseside2"}, {L"mouseforward", L"mouseside2"},
         {L"lbracket", L"["}, {L"oemopenbrackets", L"["},
         {L"rbracket", L"]"}, {L"oemclosebrackets", L"]"},
+        {L"back", L"backspace"}, {L"bs", L"backspace"}, {L"return", L"enter"},
+        {L"rshift", L"rshift"}, {L"rightshift", L"rshift"},
+        {L"rctrl", L"rctrl"}, {L"rightctrl", L"rctrl"},
+        {L"ralt", L"ralt"}, {L"rightalt", L"ralt"},
+        {L"lwin", L"win"}, {L"super", L"win"}, {L"meta", L"win"},
+        {L"delete", L"del"}, {L"pageup", L"pgup"}, {L"pagedown", L"pgdn"},
+        {L"printscreen", L"prtsc"}, {L"prt", L"prtsc"}, {L"pau", L"pause"},
+        {L"tilde", L"`"}, {L"grave", L"`"},
+        {L"minus", L"-"}, {L"equal", L"="}, {L"equals", L"="},
+        {L"backslash", L"\\"}, {L"semicolon", L";"}, {L"quote", L"'"},
+        {L"comma", L","}, {L"period", L"."}, {L"slash", L"/"},
+        {L"arrowup", L"up"}, {L"arrowdown", L"down"}, {L"arrowleft", L"left"}, {L"arrowright", L"right"},
         // Gamepad aliases
         {L"a", L"a"}, {L"pad_a", L"pada"}, {L"手柄a", L"pada"},
         {L"pad_b", L"padb"}, {L"手柄b", L"padb"},
@@ -128,8 +141,14 @@ inline std::wstring KeyIdToDisplayName(const std::wstring& id) {
         {L"padl3", L"PadL3"}, {L"padr3", L"PadR3"}, {L"paddpad", L"PadDPad"},
         {L"padstart", L"PadStart"}, {L"padback", L"PadBack"},
         {L"esc", L"Esc"}, {L"tab", L"Tab"}, {L"caps", L"Caps"}, {L"shift", L"Shift"},
-        {L"ctrl", L"Ctrl"}, {L"alt", L"Alt"}, {L"space", L"Space"},
-        {L"f1", L"F1"}, {L"f2", L"F2"}, {L"f3", L"F3"}, {L"f4", L"F4"}, {L"f5", L"F5"}, {L"f6", L"F6"}
+        {L"rshift", L"RShift"}, {L"ctrl", L"Ctrl"}, {L"rctrl", L"RCtrl"},
+        {L"alt", L"Alt"}, {L"ralt", L"RAlt"}, {L"win", L"Win"}, {L"fn", L"Fn"},
+        {L"space", L"Space"}, {L"backspace", L"Backspace"}, {L"enter", L"Enter"},
+        {L"del", L"Del"}, {L"home", L"Home"}, {L"pgup", L"PgUp"}, {L"pgdn", L"PgDn"}, {L"end", L"End"},
+        {L"prtsc", L"PrtSc"}, {L"pause", L"Pause"}, {L"=", L"Equal"},
+        {L"up", L"Up"}, {L"down", L"Down"}, {L"left", L"Left"}, {L"right", L"Right"},
+        {L"f1", L"F1"}, {L"f2", L"F2"}, {L"f3", L"F3"}, {L"f4", L"F4"}, {L"f5", L"F5"}, {L"f6", L"F6"},
+        {L"f7", L"F7"}, {L"f8", L"F8"}, {L"f9", L"F9"}, {L"f10", L"F10"}, {L"f11", L"F11"}, {L"f12", L"F12"}
     };
     auto it = kDisp.find(id);
     if (it != kDisp.end()) return it->second;
@@ -283,7 +302,7 @@ inline Sheet ParseMarkdownFile(const std::wstring& path) {
     size_t dot = fn.find_last_of(L'.');
     sheet.id = (dot == std::wstring::npos) ? fn : fn.substr(0, dot);
 
-    std::ifstream fin(path.c_str(), std::ios::binary);
+    std::ifstream fin(std::filesystem::path(path), std::ios::binary);
     if (!fin) {
         sheet.title = sheet.id;
         sheet.pages.push_back({L"默认", {}, {}});
@@ -370,10 +389,15 @@ inline Sheet ParseMarkdownFile(const std::wstring& path) {
         }
         if (inKeymapFence) {
             if (t.empty() || t[0] == L'#') continue;
-            size_t eq = t.find(L'=');
+            size_t eq = t.find(L" = ");
+            size_t sepLen = 3;
+            if (eq == std::wstring::npos) {
+                eq = (t[0] == L'=') ? t.find(L'=', 1) : t.find(L'=');
+                sepLen = 1;
+            }
             if (eq != std::wstring::npos) {
                 std::wstring k = NormalizeKeyId(t.substr(0, eq));
-                std::wstring v = Trim(t.substr(eq + 1));
+                std::wstring v = Trim(t.substr(eq + sepLen));
                 if (!k.empty() && !v.empty()) curPage->keymap[k] = v;
             }
             continue;
@@ -492,7 +516,7 @@ inline bool SaveSheetToMarkdown(Sheet& sheet) {
     }
 
     std::string utf8 = WideToUtf8(out.str());
-    std::ofstream fout(sheet.path.c_str(), std::ios::binary | std::ios::trunc);
+    std::ofstream fout(std::filesystem::path(sheet.path), std::ios::binary | std::ios::trunc);
     if (!fout) return false;
     fout.write(utf8.data(), (std::streamsize)utf8.size());
     fout.close();

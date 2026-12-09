@@ -1,0 +1,1685 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Keyveil</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --font-ui: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    --font-mono: "Cascadia Mono", "Consolas", monospace;
+
+    /* Pure Win11 Acrylic Monochrome Palette — Zero AI neon gradients or rainbow badges */
+    --bg-win: rgba(24, 24, 27, 0.78);
+    --bg-bar: rgba(18, 18, 21, 0.56);
+    --bg-case: rgba(18, 18, 20, 0.88);
+    --border-hair: rgba(255, 255, 255, 0.075);
+    --border-ctrl: rgba(255, 255, 255, 0.11);
+
+    /* Tactile PBT Keycap Materials */
+    --cap-idle-bg: #1e1e22;
+    --cap-idle-bd: #2a2a30;
+    --cap-idle-sh: #0c0c0e;
+    --cap-idle-k: rgba(255, 255, 255, 0.28);
+
+    --cap-move-bg: #32323a;
+    --cap-move-bd: #474754;
+    --cap-move-sh: #17171c;
+
+    --cap-hi-bg: #d9dadf;
+    --cap-hi-bd: #efeff3;
+    --cap-hi-sh: #848590;
+    --cap-hi-k: rgba(20, 20, 24, 0.52);
+    --cap-hi-v: #141418;
+
+    --text-1: rgba(255, 255, 255, 0.93);
+    --text-2: rgba(255, 255, 255, 0.58);
+    --text-3: rgba(255, 255, 255, 0.35);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-win);
+    color: var(--text-1);
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select {
+    font-family: inherit;
+    color: inherit;
+    outline: none;
+  }
+
+  .app {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* =========================================================
+     SINGLE COMPACT WIN11 TITLEBAR + WOOTILITY PROFILE TABS
+     ========================================================= */
+  .titlebar {
+    height: 44px;
+    padding: 0 8px 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border-hair);
+    background: var(--bg-bar);
+    flex-shrink: 0;
+  }
+
+  .tb-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .app-id {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .app-mark {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: #d9dadf;
+    color: #141418;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 800;
+    display: grid;
+    place-items: center;
+  }
+
+  .profile-tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    padding-bottom: 1px;
+  }
+  .profile-tabs:hover { scrollbar-color: rgba(255,255,255,0.22) transparent; }
+  .profile-tabs::-webkit-scrollbar { height: 3px; }
+  .profile-tabs::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  .profile-tabs:hover::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.24); }
+
+  .ptab {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s, color 0.12s;
+  }
+  .ptab:hover { background: rgba(255, 255, 255, 0.06); color: var(--text-1); }
+  .ptab.active { background: rgba(255, 255, 255, 0.11); color: #fff; }
+  .ptab.dragging { opacity: 0.35; }
+  .ptab.drop-before { box-shadow: inset 2px 0 0 #d9dadf; }
+  .ptab.drop-after { box-shadow: inset -2px 0 0 #d9dadf; }
+  .ptab.add { width: 28px; padding: 0; justify-content: center; color: var(--text-3); font-size: 15px; }
+
+  .tb-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .tb-pill {
+    height: 27px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    font-size: 12px;
+    color: var(--text-2);
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+  .tb-pill:hover { background: rgba(255, 255, 255, 0.06); color: var(--text-1); }
+  .tb-pill.active { background: rgba(255, 255, 255, 0.10); color: #fff; }
+
+  .tb-pin {
+    height: 27px;
+    padding: 0 12px;
+    border-radius: 6px;
+    border: none;
+    font-size: 12px;
+    font-weight: 600;
+    background: #d9dadf;
+    color: #141418;
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .tb-pin:hover { background: #efeff3; }
+
+  .tb-sep {
+    width: 1px;
+    height: 15px;
+    background: var(--border-hair);
+    margin: 0 4px;
+  }
+
+  .win-ctrl {
+    width: 32px;
+    height: 27px;
+    border-radius: 5px;
+    border: none;
+    background: transparent;
+    display: grid;
+    place-items: center;
+    color: var(--text-2);
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+  }
+  .win-ctrl:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+  .win-ctrl.close:hover { background: #c42b1c; color: #fff; }
+
+  /* =========================================================
+     SUB-BAR (Scene tabs + Process link)
+     ========================================================= */
+  .subbar {
+    height: 36px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-3);
+    flex-shrink: 0;
+  }
+  .sub-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .scene-btn {
+    border: none;
+    background: transparent;
+    font-size: 12px;
+    color: var(--text-3);
+    padding: 2px 0;
+    border-bottom: 1.5px solid transparent;
+    cursor: pointer;
+    transition: color 0.12s;
+  }
+  .scene-btn:hover { color: var(--text-2); }
+  .scene-btn.active {
+    color: var(--text-1);
+    font-weight: 600;
+    border-bottom-color: var(--text-1);
+  }
+  .proc-btn {
+    border: none;
+    background: transparent;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-3);
+    cursor: pointer;
+    padding: 3px 7px;
+    border-radius: 5px;
+    transition: background 0.12s, color 0.12s;
+  }
+  .proc-btn:hover { background: rgba(255, 255, 255, 0.06); color: var(--text-1); }
+
+  /* =========================================================
+     MAIN STAGE (80% HARDWARE HERO + CLEAN KEYCLU CHEATS)
+     ========================================================= */
+  .stage {
+    flex: 1;
+    padding: 4px 20px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .hardware-row {
+    display: flex;
+    align-items: stretch;
+    gap: 14px;
+    flex-shrink: 0;
+  }
+
+  /* 75% TRUE PROPORTIONAL KEYBOARD CHASSIS (16u exact = 892px) */
+  .kb-chassis {
+    background: var(--bg-case);
+    border: 1px solid rgba(255, 255, 255, 0.085);
+    border-radius: 12px;
+    padding: 13px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 22px rgba(0, 0, 0, 0.30);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .kb-row {
+    display: flex;
+    gap: 4px;
+  }
+  .cap {
+    height: 46px;
+    border-radius: 6px;
+    background: var(--cap-idle-bg);
+    border: 1px solid var(--cap-idle-bd);
+    box-shadow: 0 3px 0 var(--cap-idle-sh);
+    padding: 4px 6px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    flex-shrink: 0;
+    cursor: pointer;
+    text-align: left;
+    transition: transform 0.08s ease, border-color 0.12s ease, filter 0.12s ease;
+  }
+  .cap:hover {
+    border-color: rgba(255, 255, 255, 0.38);
+    filter: brightness(1.08);
+  }
+  .cap:active {
+    transform: translateY(1.5px);
+  }
+  .cap.fn {
+    height: 30px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 7px;
+  }
+  .cap-k {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--cap-idle-k);
+    line-height: 1;
+    pointer-events: none;
+  }
+  .cap-v {
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+  }
+  .cap.fn .cap-v { font-size: 10px; max-width: 28px; }
+
+  .cap.move {
+    background: var(--cap-move-bg);
+    border-color: var(--cap-move-bd);
+    box-shadow: 0 3px 0 var(--cap-move-sh);
+  }
+  .cap.move .cap-k { color: rgba(255, 255, 255, 0.48); }
+  .cap.move .cap-v { color: rgba(255, 255, 255, 0.92); }
+
+  .cap.hi {
+    background: var(--cap-hi-bg);
+    border-color: var(--cap-hi-bd);
+    box-shadow: 0 3px 0 var(--cap-hi-sh);
+  }
+  .cap.hi .cap-k { color: var(--cap-hi-k); }
+  .cap.hi .cap-v { color: var(--cap-hi-v); }
+
+  .u1   { width: 52px; }
+  .u125 { width: 66px; }
+  .u15  { width: 80px; }
+  .u175 { width: 94px; }
+  .u2   { width: 108px; }
+  .u225 { width: 122px; }
+  .u625 { width: 346px; }
+  .fn-gap { width: 14px; flex-shrink: 0; }
+
+  /* MONOCHROME MOUSE CHASSIS */
+  .mouse-chassis {
+    flex: 1;
+    min-width: 205px;
+    background: var(--bg-case);
+    border: 1px solid rgba(255, 255, 255, 0.085);
+    border-radius: 12px;
+    padding: 14px 14px 12px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 22px rgba(0, 0, 0, 0.30);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .mouse-svg-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .m-part {
+    cursor: pointer;
+    transition: opacity 0.12s, filter 0.12s;
+  }
+  .m-part:hover { filter: brightness(1.22); }
+  .gp-svg .gp-part { cursor: pointer; transition: filter 0.12s ease; }
+  .gp-svg .gp-part:hover { filter: brightness(1.28); }
+  .gp-svg .gp-part.bound .gp-hl { fill: #d9dadf; stroke: #ffffff; }
+  .gp-svg .gp-part.bound .gp-txt { fill: #141418; }
+  .gp-svg .gp-part.bound .gp-ring { stroke: #d9dadf; }
+
+  .mouse-table {
+    width: 100%;
+    border-top: 1px solid var(--border-hair);
+    padding-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    font-size: 11.5px;
+    transition: background 0.12s;
+  }
+  .mt-row:hover { background: rgba(255, 255, 255, 0.06); }
+  .mt-k { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-3); }
+  .mt-v { color: var(--text-1); font-weight: 500; }
+  .mt-v.empty { color: var(--text-3); font-weight: 400; }
+
+  /* GAMEPAD VIEW (Independent full-width chassis) */
+  .gamepad-chassis {
+    display: none;
+    flex-shrink: 0;
+    min-height: 311px;
+    background: var(--bg-case);
+    border: 1px solid rgba(255, 255, 255, 0.085);
+    border-radius: 12px;
+    padding: 16px 26px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 22px rgba(0, 0, 0, 0.30);
+    grid-template-columns: 260px 1fr 260px;
+    gap: 20px;
+    align-items: center;
+  }
+  .app.mode-gamepad .hardware-row { display: none; }
+  .app.mode-gamepad .gamepad-chassis { display: grid; }
+
+  .gp-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .gp-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5.5px 10px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .gp-row:hover { background: rgba(255, 255, 255, 0.07); border-color: rgba(255, 255, 255, 0.18); }
+  .gp-row.bound { background: rgba(255, 255, 255, 0.075); border-color: rgba(255, 255, 255, 0.16); }
+  .gp-key {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #2b2b31;
+    color: #fff;
+  }
+  .gp-row.bound .gp-key { background: #d9dadf; color: #141418; }
+  .gp-val { font-size: 12.5px; font-weight: 500; color: var(--text-1); }
+  .gp-val.empty { color: var(--text-3); font-weight: 400; }
+
+  /* =========================================================
+     BOTTOM KEYCLU TYPOGRAPHIC CHEAT SHEET (ZERO BENTO BOXES)
+     ========================================================= */
+  .cheats-wrap {
+    flex: 1;
+    border-top: 1px solid var(--border-hair);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+  }
+  .cheats-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-3);
+  }
+  .link-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11.5px;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .link-btn:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+
+  .cheats-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    column-gap: 28px;
+    row-gap: 6px;
+    overflow-y: auto;
+    align-content: start;
+    padding-right: 4px;
+  }
+  .cheats-grid.two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cheats-grid::-webkit-scrollbar { width: 5px; }
+  .cheats-grid::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; }
+
+  .cheat-item {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 12.5px;
+    color: var(--text-2);
+    padding: 4px 6px;
+    border-radius: 5px;
+    min-height: 28px;
+  }
+  .cheat-item:hover { background: rgba(255, 255, 255, 0.045); }
+  .cheat-text {
+    flex-shrink: 0;
+    color: var(--text-1);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .cheat-right {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    line-height: 1.5;
+    color: var(--text-2);
+  }
+  .cheat-del {
+    margin-left: auto;
+    border: none;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 14px;
+    cursor: pointer;
+    opacity: 0;
+    padding: 0 4px;
+    flex-shrink: 0;
+    transition: opacity 0.12s, color 0.12s;
+  }
+  .cheat-item:hover .cheat-del { opacity: 1; }
+  .cheat-del:hover { color: #ff6b6b; }
+
+  .fn-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-bottom: 4px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+    font-size: 11px;
+    color: var(--text-3);
+  }
+  .fn-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(255,255,255,0.14);
+    background: #d9dadf;
+    color: #141418;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .fn-chip span { font-family: var(--font-mono); opacity: 0.6; font-size: 10px; }
+
+  kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    background: #2b2b30;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-bottom: 2px solid #0d0d10;
+    color: #fff;
+  }
+  .arrow-tok {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.08);
+    font-size: 11px;
+    color: #fff;
+  }
+  .empty-hint {
+    grid-column: 1 / -1;
+    color: var(--text-3);
+    font-size: 12px;
+    padding: 12px 0;
+  }
+
+  /* =========================================================
+     NATIVE POPOVER SETTINGS MENU (Modern Web Guidance)
+     ========================================================= */
+  #settings-popover {
+    position: fixed;
+    inset: unset;
+    top: 48px;
+    right: 16px;
+    width: 288px;
+    border-radius: 10px;
+    background: rgba(28, 28, 31, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
+    padding: 12px 14px;
+    color: var(--text-1);
+  }
+  #settings-popover:popover-open {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .pop-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .pop-sub { font-size: 11px; color: var(--text-3); margin-top: 1px; }
+  .pop-div { height: 1px; background: var(--border-hair); }
+  .pop-select {
+    background: #232327;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    color: var(--text-1);
+    cursor: pointer;
+  }
+  .pop-switch {
+    position: relative;
+    width: 36px;
+    height: 19px;
+    border-radius: 99px;
+    border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(255,255,255,0.08);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s;
+  }
+  .pop-switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.72);
+    transition: transform 0.15s, background 0.15s;
+  }
+  .pop-switch.on {
+    background: #d9dadf;
+    border-color: #d9dadf;
+  }
+  .pop-switch.on::after {
+    transform: translateX(17px);
+    background: #141418;
+  }
+  .pop-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .pop-btn {
+    flex: 1;
+    height: 29px;
+    border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.11);
+    background: rgba(255,255,255,0.05);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .pop-btn:hover { background: rgba(255,255,255,0.11); }
+  .pop-btn.danger:hover { background: rgba(196, 43, 28, 0.35); border-color: rgba(255, 107, 107, 0.45); }
+
+  /* =========================================================
+     NATIVE <dialog> MODALS (Modern Web Guidance)
+     ========================================================= */
+  dialog {
+    margin: auto;
+    width: 390px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    background: #202024;
+    color: var(--text-1);
+    padding: 18px 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop {
+    background: rgba(0, 0, 0, 0.54);
+    backdrop-filter: blur(4px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  dialog h2 {
+    font-size: 14.5px;
+    font-weight: 600;
+    margin-bottom: 12px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 12px;
+  }
+  .field label {
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+  .field input, .field select {
+    height: 34px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: #141417;
+    padding: 0 10px;
+    font-size: 13px;
+    user-select: text;
+  }
+  .field input:focus { border-color: rgba(255, 255, 255, 0.42); }
+  .proc-picks {
+    max-height: 150px;
+    overflow-y: auto;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 6px;
+    background: #141417;
+    margin-bottom: 12px;
+  }
+  .proc-pick-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 7px 10px;
+    font-size: 12px;
+    cursor: pointer;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  }
+  .proc-pick-item:hover { background: rgba(255, 255, 255, 0.08); }
+  .proc-pick-exe { font-family: var(--font-mono); color: var(--text-2); font-size: 11px; }
+
+  .dlg-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .btn-sec {
+    height: 31px;
+    padding: 0 13px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .btn-sec:hover { background: rgba(255, 255, 255, 0.11); }
+  .btn-pri {
+    height: 31px;
+    padding: 0 15px;
+    border-radius: 6px;
+    border: none;
+    background: #d9dadf;
+    color: #141418;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-pri:hover { background: #efeff3; }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <!-- SINGLE COMPACT TITLEBAR -->
+  <header class="titlebar" id="titlebar">
+    <div class="tb-left">
+      <div class="app-id">
+        <div class="app-mark">K</div>
+        <span>Keyveil</span>
+      </div>
+      <nav class="profile-tabs" id="profileTabs"></nav>
+    </div>
+
+    <div class="tb-right">
+      <button class="tb-pill active" id="btnModeKm" type="button">键鼠</button>
+      <button class="tb-pill" id="btnModeGp" type="button">手柄</button>
+      <div class="tb-sep"></div>
+      <button class="tb-pin" id="btnPinHud" type="button">钉到游戏</button>
+      <button class="win-ctrl" id="btnSettings" type="button" popovertarget="settings-popover" title="设置">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+        </svg>
+      </button>
+      <button class="win-ctrl" id="btnHide" type="button" title="收起到托盘">
+        <svg width="11" height="11" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.3"><line x1="1" y1="6" x2="11" y2="6"/></svg>
+      </button>
+      <button class="win-ctrl close" id="btnClose" type="button" title="收起到托盘">
+        <svg width="11" height="11" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.3"><line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- SCENE BAR & PROCESS -->
+  <div class="subbar" id="subbar">
+    <div class="sub-left" id="sceneTabs"></div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <button class="proc-btn" id="btnToggleLayout" type="button" title="切换键盘配列">68键</button>
+      <button class="proc-btn" id="btnBindProc" type="button">未绑定进程 · 点击绑定</button>
+    </div>
+  </div>
+
+  <!-- MAIN CONTENT STAGE -->
+  <main class="stage">
+    <!-- KEYBOARD + MOUSE HERO -->
+    <div class="hardware-row">
+      <div class="kb-chassis" id="kbChassis"></div>
+
+      <div class="mouse-chassis">
+        <div class="mouse-svg-wrap">
+          <svg width="104" height="148" viewBox="0 0 112 156" fill="none" id="mouseSvg">
+            <path d="M56 10 C32 10 21 24 20 55 L19 96 C19 131 34 146 56 146 C78 146 93 131 93 96 L92 55 C91 24 80 10 56 10 Z"
+                  fill="#1f1f23" stroke="#3c3c44" stroke-width="1.4"/>
+            <path id="svgLmb" class="m-part" data-key="mouseleft" d="M55 11 C33 11 22 24 21 55 L21 63 L55 63 Z" fill="#2a2a30"/>
+            <path id="svgRmb" class="m-part" data-key="mouseright" d="M57 11 C79 11 90 24 91 55 L91 63 L57 63 Z" fill="#2a2a30"/>
+            <line x1="56" y1="11" x2="56" y2="63" stroke="#141416" stroke-width="2"/>
+            <path d="M21 63 Q56 68 91 63" stroke="#141416" stroke-width="2" fill="none"/>
+            <text id="svgLmbT" x="38" y="45" text-anchor="middle" fill="#888" font-size="11" font-weight="700" pointer-events="none">L</text>
+            <text id="svgRmbT" x="74" y="45" text-anchor="middle" fill="#888" font-size="11" font-weight="700" pointer-events="none">R</text>
+            <rect id="svgMmb" class="m-part" data-key="mousemiddle" x="51" y="25" width="10" height="24" rx="5" fill="#141416" stroke="#555" stroke-width="1.3"/>
+            <rect id="svgSide2" class="m-part" data-key="mouseside2" x="15" y="68" width="5" height="18" rx="2.5" fill="#3a3a42"/>
+            <rect id="svgSide1" class="m-part" data-key="mouseside1" x="15" y="90" width="5" height="18" rx="2.5" fill="#3a3a42"/>
+          </svg>
+        </div>
+        <div class="mouse-table" id="mouseTable"></div>
+      </div>
+    </div>
+
+    <!-- INDEPENDENT XBOX GAMEPAD VIEW -->
+    <div class="gamepad-chassis">
+      <div class="gp-list" id="gpLeft"></div>
+      <div style="display:flex;align-items:center;justify-content:center;">
+        <!-- Precision Industrial Xbox One Vector Silhouette (adapted from GamepadViewer official geometry) -->
+        <svg class="gp-svg" width="320" height="268" viewBox="-8 -8 766 646" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="gpBodyGrad" x1="375" y1="130" x2="375" y2="630" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#2c2c33"/>
+              <stop offset="100%" stop-color="#1b1b20"/>
+            </linearGradient>
+            <radialGradient id="stickCap" cx="50%" cy="42%" r="54%">
+              <stop offset="0%" stop-color="#35353e"/>
+              <stop offset="72%" stop-color="#1e1e24"/>
+              <stop offset="100%" stop-color="#141418"/>
+            </radialGradient>
+          </defs>
+          <!-- Triggers LT / RT -->
+          <g id="gpSvgLT" class="gp-part m-part" data-key="padlt">
+            <path class="gp-hl" d="M228,.14c10.84.41,12.07,11.44,12.19,15.19v1.23a819.52,819.52,0,0,0,0,93.09c-9.92,2.29-38.53,5.3-38.53,5.3S201.62,94,201,64.35c-.82-37.5,1.21-59.78,1.21-59.78C208.62.09,215.77-.31,228,.14Z" fill="#2b2b32" stroke="#4d4d58" stroke-width="3"/>
+            <path class="gp-hl" d="M201,5.47c.4-.32.8-.62,1.21-.9l2.32,110-53.25,7.24C163.35,5,194.24,10.76,201,5.47Z" fill="#232329" stroke="#4d4d58" stroke-width="3"/>
+            <text class="gp-txt" x="198" y="70" text-anchor="middle" fill="#9a9aa6" font-size="26" font-weight="700" font-family="Cascadia Mono,Consolas,monospace" pointer-events="none">LT</text>
+          </g>
+          <g id="gpSvgRT" class="gp-part m-part" data-key="padrt">
+            <path class="gp-hl" d="M522,.14C511.22.55,510,11.58,509.86,15.33v1.23a819.52,819.52,0,0,1,0,93.09c9.93,2.29,38.54,5.3,38.54,5.3s0-20.91.68-50.6c.8-37.5-1.21-59.78-1.21-59.78C541.45.09,534.3-.31,522,.14Z" fill="#2b2b32" stroke="#4d4d58" stroke-width="3"/>
+            <path class="gp-hl" d="M549.08,5.47c-.4-.32-.8-.62-1.21-.9l-2.35,110,53.28,7.24C586.73,5,555.82,10.76,549.08,5.47Z" fill="#232329" stroke="#4d4d58" stroke-width="3"/>
+            <text class="gp-txt" x="552" y="70" text-anchor="middle" fill="#9a9aa6" font-size="26" font-weight="700" font-family="Cascadia Mono,Consolas,monospace" pointer-events="none">RT</text>
+          </g>
+          <!-- Outer Shell -->
+          <path d="M664.37,214c-6.72-16.68-20.54-20.88-21.82-22-11.7-10.34-2.47-21.22-19.95-30.7-18.28-9.91-72-37-114.22-31.37-9.22,1.23-27.83,17.6-41.21,17.6H282.84c-13.38,0-32-16.37-41.22-17.6-42.24-5.63-95.93,21.46-114.22,31.37-17.47,9.48-8.24,20.36-19.94,30.7-1.28,1.12-15.1,5.32-21.82,22C22.89,370-1.74,469.11.09,529.13,3,623.55,76.67,630.46,76.67,630.46c37-8.62,111.55-129.14,168.54-129.14H504.8c57,0,131.5,120.52,168.54,129.14,0,0,73.68-6.91,76.56-101.33C751.77,469.11,727.09,370,664.37,214Z"
+                fill="url(#gpBodyGrad)" stroke="#4c4c58" stroke-width="3.5" stroke-linejoin="round"/>
+          <!-- Bumpers LB / RB -->
+          <g id="gpSvgLB" class="gp-part m-part" data-key="padlb">
+            <path class="gp-hl" d="M273.1,152.85c-5.58-2.89-17.27-13.36-32.82-18.23C216.07,127.06,119,168.71,118.3,169c-5,7.44-2.21,15.33-10.84,23l-.06,0c33.16-17.87,99.17-38.11,118.75-34.33,9.13,1.76,19.91,12.08,31.08,24.76l15.85-29.58Z"
+                  fill="#31313a" stroke="#585866" stroke-width="2.5"/>
+          </g>
+          <g id="gpSvgRB" class="gp-part m-part" data-key="padrb">
+            <path class="gp-hl" d="M642.55,192c-9-7.94-5.64-16.16-11.47-23.85.24.33.49.65.7,1,0,0-96.53-42.06-120.8-34.48-15.57,4.87-27.24,15.34-32.83,18.23L494,182.42c11.17-12.68,22-23,31.06-24.76C545.1,153.81,609,174,642.56,192Z"
+                  fill="#31313a" stroke="#585866" stroke-width="2.5"/>
+          </g>
+          <!-- Center Glossy Collar & Xbox Jewel -->
+          <path d="M375.61,156.5s-88.91-1.07-100.54-3l-16.39,30.53c20.24,23.27,41.59,53.32,56.44,53.32h121c14.87,0,36.2-30,56.46-53.32l-16.38-30.53C464.56,155.43,375.61,156.5,375.61,156.5Z"
+                fill="#19191e" stroke="#3c3c46" stroke-width="2.5"/>
+          <circle cx="375" cy="196.41" r="32.58" fill="#d9dadf"/>
+          <path d="M384,182s8.93-9.44,13.77-8.88c-.72-.7-1.48-1.37-2.26-2a14.81,14.81,0,0,0-1.18-.91l-1.23-.89c-.38-.06-.77-.13-1.18-.17-5.25-.49-16.87,4.51-16.87,4.51s-11.62-5-16.87-4.51c-.41,0-.81.1-1.19.17l-1.24.89c-.4.29-.8.59-1.19.91-.79.65-1.55,1.32-2.27,2C357.07,172.57,366,182,366,182s-17.74,20.89-17,34.09a34.5,34.5,0,0,0,3.62,4C352.22,208.13,375,190,375,190s22.79,18.14,22.35,30.13a33.79,33.79,0,0,0,3.57-4C401.74,202.89,384,182,384,182Z" fill="#18181c"/>
+          <!-- View / Menu Buttons -->
+          <g id="gpSvgBack" class="gp-part m-part" data-key="padback">
+            <circle class="gp-hl" cx="322.12" cy="280.37" r="19" fill="#23232a" stroke="#525260" stroke-width="2.5"/>
+            <polygon class="gp-txt" points="319.6 280.27 316.57 280.27 316.57 276.48 322.04 276.48 322.04 277.8 323.84 277.8 323.84 274.74 314.95 274.74 314.95 282.13 319.6 282.13" fill="#9a9aa6"/>
+            <path class="gp-txt" d="M320.35,278.43V286h9v-7.58Zm7.16,5.78H322v-3.95h5.47Z" fill="#9a9aa6"/>
+          </g>
+          <g id="gpSvgStart" class="gp-part m-part" data-key="padstart">
+            <circle class="gp-hl" cx="430.13" cy="280.37" r="19" fill="#23232a" stroke="#525260" stroke-width="2.5"/>
+            <rect class="gp-txt" x="422.93" y="275.4" width="14.36" height="1.8" fill="#9a9aa6"/>
+            <rect class="gp-txt" x="422.93" y="279.5" width="14.36" height="1.8" fill="#9a9aa6"/>
+            <rect class="gp-txt" x="422.93" y="283.6" width="14.36" height="1.8" fill="#9a9aa6"/>
+          </g>
+          <!-- Left Stick (L3) -->
+          <g id="gpSvgL3" class="gp-part m-part" data-key="padl3">
+            <circle class="gp-ring" cx="185.47" cy="283.8" r="65" fill="#141418" stroke="#484854" stroke-width="3.5"/>
+            <circle cx="185.47" cy="283.8" r="46" fill="url(#stickCap)" stroke="#5c5c6b" stroke-width="2.5"/>
+            <circle class="gp-ring" cx="185.47" cy="283.8" r="32" fill="none" stroke="#444450" stroke-width="2"/>
+          </g>
+          <!-- Right Stick (R3) -->
+          <g id="gpSvgR3" class="gp-part m-part" data-key="padr3">
+            <circle class="gp-ring" cx="473.0" cy="397.8" r="65" fill="#141418" stroke="#484854" stroke-width="3.5"/>
+            <circle cx="473.0" cy="397.8" r="46" fill="url(#stickCap)" stroke="#5c5c6b" stroke-width="2.5"/>
+            <circle class="gp-ring" cx="473.0" cy="397.8" r="32" fill="none" stroke="#444450" stroke-width="2"/>
+          </g>
+          <!-- D-Pad -->
+          <g id="gpSvgDPad" class="gp-part m-part" data-key="paddpad">
+            <circle cx="277.67" cy="401.49" r="59" fill="#141418" stroke="#3c3c46" stroke-width="2.5"/>
+            <path class="gp-hl" d="M277.67,452.7c-7.13,0-12.74-1.32-13.05-3.08V415.05a.5.5,0,0,0-.5-.5H229.69c-1.82,0-3.25-5.74-3.25-13.06s1.43-13.06,3.25-13.06h34.42a.5.5,0,0,0,.5-.5V353.51c0-2.1,5.74-3.23,13.06-3.23s13.06,1.42,13.06,3.23v34.42a.5.5,0,0,0,.5.5h34.41c1.81,0,3.23,5.74,3.23,13.06s-1.42,13.06-3.23,13.06H291.24a.5.5,0,0,0-.5.5v34.42C290.42,451.38,284.8,452.7,277.67,452.7Z"
+                  fill="#2d2d35" stroke="#5a5a68" stroke-width="2.5"/>
+          </g>
+          <!-- ABXY Face Buttons -->
+          <g id="gpSvgY" class="gp-part m-part" data-key="pady">
+            <circle class="gp-hl" cx="566.76" cy="229.0" r="25.5" fill="#23232a" stroke="#5e5e6c" stroke-width="3"/>
+            <text class="gp-txt" x="566.76" y="238" text-anchor="middle" fill="#c8c8d2" font-size="25" font-weight="700" font-family="Segoe UI,sans-serif" pointer-events="none">Y</text>
+          </g>
+          <g id="gpSvgB" class="gp-part m-part" data-key="padb">
+            <circle class="gp-hl" cx="617.3" cy="279.53" r="25.5" fill="#23232a" stroke="#5e5e6c" stroke-width="3"/>
+            <text class="gp-txt" x="617.3" y="288.5" text-anchor="middle" fill="#c8c8d2" font-size="25" font-weight="700" font-family="Segoe UI,sans-serif" pointer-events="none">B</text>
+          </g>
+          <g id="gpSvgA" class="gp-part m-part" data-key="pada">
+            <circle class="gp-hl" cx="566.76" cy="330.07" r="25.5" fill="#23232a" stroke="#5e5e6c" stroke-width="3"/>
+            <text class="gp-txt" x="566.76" y="339" text-anchor="middle" fill="#c8c8d2" font-size="25" font-weight="700" font-family="Segoe UI,sans-serif" pointer-events="none">A</text>
+          </g>
+          <g id="gpSvgX" class="gp-part m-part" data-key="padx">
+            <circle class="gp-hl" cx="516.22" cy="279.53" r="25.5" fill="#23232a" stroke="#5e5e6c" stroke-width="3"/>
+            <text class="gp-txt" x="516.22" y="288.5" text-anchor="middle" fill="#c8c8d2" font-size="25" font-weight="700" font-family="Segoe UI,sans-serif" pointer-events="none">X</text>
+          </g>
+        </svg>
+      </div>
+      <div class="gp-list" id="gpRight"></div>
+    </div>
+
+    <!-- KEYCLU-STYLE CLEAN TYPOGRAPHIC CHEATS -->
+    <section class="cheats-wrap">
+      <div class="cheats-bar">
+        <span>连招与技巧速查</span>
+        <button class="link-btn" id="btnAddMove" type="button">+ 添加招式</button>
+      </div>
+      <div class="cheats-grid" id="cheatsGrid"></div>
+    </section>
+  </main>
+</div>
+
+<!-- NATIVE SETTINGS POPOVER -->
+<div id="settings-popover" popover>
+  <div class="pop-row">
+    <div>
+      <div>键盘配列</div>
+      <div class="pop-sub">匹配你手上的实体键盘</div>
+    </div>
+    <select class="pop-select" id="selKbLayout">
+      <option value="68">65% · 68 键</option>
+      <option value="84">75% · 84 键</option>
+    </select>
+  </div>
+  <div class="pop-row">
+    <div>
+      <div>游戏浮层形态</div>
+      <div class="pop-sub">快捷键 F10 可随时切换</div>
+    </div>
+    <select class="pop-select" id="selHudStyle">
+      <option value="0">极简速查条</option>
+      <option value="1">浮空键帽</option>
+    </select>
+  </div>
+  <div class="pop-row">
+    <div>
+      <div>自动切游</div>
+      <div class="pop-sub">切窗口自动切换游戏键位</div>
+    </div>
+    <button class="pop-switch" id="swWatch" type="button" aria-label="自动切游"></button>
+  </div>
+  <div class="pop-row">
+    <div>
+      <div>按住偷看热键</div>
+      <div class="pop-sub">松手立刻隐身不挡视线</div>
+    </div>
+    <select class="pop-select" id="selPeek">
+      <option value="0">关闭</option>
+      <option value="1">~ 键</option>
+      <option value="2">左 Alt</option>
+      <option value="3">CapsLock</option>
+    </select>
+  </div>
+  <div class="pop-row">
+    <div>
+      <div>解锁拖拽浮层</div>
+      <div class="pop-sub">F8 拖拽位置 · 滚轮调透明度</div>
+    </div>
+    <button class="pop-switch" id="swUnlock" type="button" aria-label="解锁拖拽"></button>
+  </div>
+  <div class="pop-div"></div>
+  <div class="pop-actions">
+    <button class="pop-btn" id="btnOpenFolder" type="button">打开配置目录</button>
+    <button class="pop-btn danger" id="btnDelSheet" type="button">删除当前方案</button>
+  </div>
+</div>
+
+<!-- DIALOG 1: EDIT KEY -->
+<dialog id="dlgKey" closedby="any" aria-labelledby="dlgKeyTitle">
+  <h2 id="dlgKeyTitle">编辑键位</h2>
+  <form method="dialog" id="formKey">
+    <div class="field">
+      <label for="inpKeyVal">功能名称（留空则清除绑定）</label>
+      <input id="inpKeyVal" type="text" placeholder="例如：轻击 / 防御 / 拔刀" autocomplete="off" autofocus />
+    </div>
+    <div class="dlg-foot">
+      <button class="btn-sec" type="button" id="btnClearKey">清除</button>
+      <button class="btn-sec" value="cancel" type="submit">取消</button>
+      <button class="btn-pri" value="ok" type="submit">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- DIALOG 2: NEW GAME / BIND PROCESS -->
+<dialog id="dlgSheet" closedby="any" aria-labelledby="dlgSheetTitle">
+  <h2 id="dlgSheetTitle">新建游戏方案</h2>
+  <form method="dialog" id="formSheet">
+    <div class="field" id="fieldSheetName">
+      <label for="inpSheetName">方案名称</label>
+      <input id="inpSheetName" type="text" placeholder="例如：只狼 / 艾尔登法环" autocomplete="off" />
+    </div>
+    <div class="field">
+      <label for="inpProc">绑定进程（多个用逗号分隔，留空为全局通用）</label>
+      <input id="inpProc" type="text" placeholder="例如：sekiro.exe" autocomplete="off" />
+    </div>
+    <div class="proc-picks" id="procPicks"></div>
+    <div class="dlg-foot">
+      <button class="btn-sec" value="cancel" type="submit">取消</button>
+      <button class="btn-pri" value="ok" type="submit">确定</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- DIALOG 3: NEW SCENE -->
+<dialog id="dlgScene" closedby="any" aria-labelledby="dlgSceneTitle">
+  <h2 id="dlgSceneTitle">新建场景页</h2>
+  <form method="dialog" id="formScene">
+    <div class="field">
+      <label for="inpSceneName">场景名称</label>
+      <input id="inpSceneName" type="text" placeholder="例如：步行 / 载具 / 拔刀" autocomplete="off" autofocus />
+    </div>
+    <div class="dlg-foot">
+      <button class="btn-sec" value="cancel" type="submit">取消</button>
+      <button class="btn-pri" value="ok" type="submit">创建</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- DIALOG 4: ADD MOVE / COMBO -->
+<dialog id="dlgMove" closedby="any" aria-labelledby="dlgMoveTitle">
+  <h2 id="dlgMoveTitle">添加连招与技巧</h2>
+  <form method="dialog" id="formMove">
+    <div class="field">
+      <label for="inpMoveName">招式或技巧名称</label>
+      <input id="inpMoveName" type="text" placeholder="例如：破防秒杀 / 波动拳" autocomplete="off" autofocus />
+    </div>
+    <div class="field">
+      <label for="inpMoveCmd">按键组合（用反引号包键帽，如 `C` → `V`）</label>
+      <input id="inpMoveCmd" type="text" placeholder="例如：`C` → `V` / `侧后`" autocomplete="off" />
+    </div>
+    <div class="dlg-foot">
+      <button class="btn-sec" value="cancel" type="submit">取消</button>
+      <button class="btn-pri" value="ok" type="submit">添加</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const KB_ROWS_68 = [
+  [
+    {id:'esc',k:'Esc',w:'u1'}, {id:'1',k:'1',w:'u1'}, {id:'2',k:'2',w:'u1'}, {id:'3',k:'3',w:'u1'}, {id:'4',k:'4',w:'u1'},
+    {id:'5',k:'5',w:'u1'}, {id:'6',k:'6',w:'u1'}, {id:'7',k:'7',w:'u1'}, {id:'8',k:'8',w:'u1'}, {id:'9',k:'9',w:'u1'},
+    {id:'0',k:'0',w:'u1'}, {id:'-',k:'-',w:'u1'}, {id:'=',k:'=',w:'u1'}, {id:'backspace',k:'Back',w:'u2'}, {id:'del',k:'Del',w:'u1'}
+  ],
+  [
+    {id:'tab',k:'Tab',w:'u15'}, {id:'q',k:'Q',w:'u1'}, {id:'w',k:'W',w:'u1'}, {id:'e',k:'E',w:'u1'}, {id:'r',k:'R',w:'u1'},
+    {id:'t',k:'T',w:'u1'}, {id:'y',k:'Y',w:'u1'}, {id:'u',k:'U',w:'u1'}, {id:'i',k:'I',w:'u1'}, {id:'o',k:'O',w:'u1'},
+    {id:'p',k:'P',w:'u1'}, {id:'[',k:'[',w:'u1'}, {id:']',k:']',w:'u1'}, {id:'\\',k:'\\',w:'u15'}, {id:'home',k:'Home',w:'u1'}
+  ],
+  [
+    {id:'caps',k:'Caps',w:'u175'}, {id:'a',k:'A',w:'u1'}, {id:'s',k:'S',w:'u1'}, {id:'d',k:'D',w:'u1'}, {id:'f',k:'F',w:'u1'},
+    {id:'g',k:'G',w:'u1'}, {id:'h',k:'H',w:'u1'}, {id:'j',k:'J',w:'u1'}, {id:'k',k:'K',w:'u1'}, {id:'l',k:'L',w:'u1'},
+    {id:';',k:';',w:'u1'}, {id:"'",k:"'",w:'u1'}, {id:'enter',k:'Enter',w:'u225'}, {id:'pgup',k:'PgUp',w:'u1'}
+  ],
+  [
+    {id:'shift',k:'Shift',w:'u225'}, {id:'z',k:'Z',w:'u1'}, {id:'x',k:'X',w:'u1'}, {id:'c',k:'C',w:'u1'}, {id:'v',k:'V',w:'u1'},
+    {id:'b',k:'B',w:'u1'}, {id:'n',k:'N',w:'u1'}, {id:'m',k:'M',w:'u1'}, {id:',',k:',',w:'u1'}, {id:'.',k:'.',w:'u1'},
+    {id:'/',k:'/',w:'u1'}, {id:'rshift',k:'RShift',w:'u175'}, {id:'up',k:'↑',w:'u1'}, {id:'pgdn',k:'PgDn',w:'u1'}
+  ],
+  [
+    {id:'ctrl',k:'Ctrl',w:'u125'}, {id:'win',k:'Win',w:'u125'}, {id:'alt',k:'Alt',w:'u125'},
+    {id:'space',k:'Space',w:'u625'}, {id:'ralt',k:'Alt',w:'u1'}, {id:'fn',k:'Fn',w:'u1'}, {id:'rctrl',k:'Ctrl',w:'u1'},
+    {id:'left',k:'←',w:'u1'}, {id:'down',k:'↓',w:'u1'}, {id:'right',k:'→',w:'u1'}
+  ]
+];
+
+const KB_ROWS_84 = [
+  [
+    {id:'esc',k:'Esc',w:'u1',fn:1},
+    {id:'f1',k:'F1',w:'u1',fn:1}, {id:'f2',k:'F2',w:'u1',fn:1}, {id:'f3',k:'F3',w:'u1',fn:1}, {id:'f4',k:'F4',w:'u1',fn:1},
+    {id:'f5',k:'F5',w:'u1',fn:1}, {id:'f6',k:'F6',w:'u1',fn:1}, {id:'f7',k:'F7',w:'u1',fn:1}, {id:'f8',k:'F8',w:'u1',fn:1},
+    {id:'f9',k:'F9',w:'u1',fn:1}, {id:'f10',k:'F10',w:'u1',fn:1}, {id:'f11',k:'F11',w:'u1',fn:1}, {id:'f12',k:'F12',w:'u1',fn:1},
+    {id:'prtsc',k:'Prt',w:'u1',fn:1}, {id:'pause',k:'Pau',w:'u1',fn:1}, {id:'del',k:'Del',w:'u1',fn:1}
+  ],
+  [
+    {id:'`',k:'`',w:'u1'}, {id:'1',k:'1',w:'u1'}, {id:'2',k:'2',w:'u1'}, {id:'3',k:'3',w:'u1'}, {id:'4',k:'4',w:'u1'},
+    {id:'5',k:'5',w:'u1'}, {id:'6',k:'6',w:'u1'}, {id:'7',k:'7',w:'u1'}, {id:'8',k:'8',w:'u1'}, {id:'9',k:'9',w:'u1'},
+    {id:'0',k:'0',w:'u1'}, {id:'-',k:'-',w:'u1'}, {id:'=',k:'=',w:'u1'}, {id:'backspace',k:'Back',w:'u2'}, {id:'home',k:'Home',w:'u1'}
+  ],
+  [
+    {id:'tab',k:'Tab',w:'u15'}, {id:'q',k:'Q',w:'u1'}, {id:'w',k:'W',w:'u1'}, {id:'e',k:'E',w:'u1'}, {id:'r',k:'R',w:'u1'},
+    {id:'t',k:'T',w:'u1'}, {id:'y',k:'Y',w:'u1'}, {id:'u',k:'U',w:'u1'}, {id:'i',k:'I',w:'u1'}, {id:'o',k:'O',w:'u1'},
+    {id:'p',k:'P',w:'u1'}, {id:'[',k:'[',w:'u1'}, {id:']',k:']',w:'u1'}, {id:'\\',k:'\\',w:'u15'}, {id:'pgup',k:'PgUp',w:'u1'}
+  ],
+  [
+    {id:'caps',k:'Caps',w:'u175'}, {id:'a',k:'A',w:'u1'}, {id:'s',k:'S',w:'u1'}, {id:'d',k:'D',w:'u1'}, {id:'f',k:'F',w:'u1'},
+    {id:'g',k:'G',w:'u1'}, {id:'h',k:'H',w:'u1'}, {id:'j',k:'J',w:'u1'}, {id:'k',k:'K',w:'u1'}, {id:'l',k:'L',w:'u1'},
+    {id:';',k:';',w:'u1'}, {id:"'",k:"'",w:'u1'}, {id:'enter',k:'Enter',w:'u225'}, {id:'pgdn',k:'PgDn',w:'u1'}
+  ],
+  [
+    {id:'shift',k:'Shift',w:'u225'}, {id:'z',k:'Z',w:'u1'}, {id:'x',k:'X',w:'u1'}, {id:'c',k:'C',w:'u1'}, {id:'v',k:'V',w:'u1'},
+    {id:'b',k:'B',w:'u1'}, {id:'n',k:'N',w:'u1'}, {id:'m',k:'M',w:'u1'}, {id:',',k:',',w:'u1'}, {id:'.',k:'.',w:'u1'},
+    {id:'/',k:'/',w:'u1'}, {id:'rshift',k:'RShift',w:'u175'}, {id:'up',k:'↑',w:'u1'}, {id:'end',k:'End',w:'u1'}
+  ],
+  [
+    {id:'ctrl',k:'Ctrl',w:'u125'}, {id:'win',k:'Win',w:'u125'}, {id:'alt',k:'Alt',w:'u125'},
+    {id:'space',k:'Space',w:'u625'}, {id:'ralt',k:'Alt',w:'u1'}, {id:'fn',k:'Fn',w:'u1'}, {id:'rctrl',k:'Ctrl',w:'u1'},
+    {id:'left',k:'←',w:'u1'}, {id:'down',k:'↓',w:'u1'}, {id:'right',k:'→',w:'u1'}
+  ]
+];
+
+const MOVE_KEYS = new Set(['w','a','s','d','shift','space','tab','ctrl','alt','g','up','down','left','right']);
+
+const MOUSE_LIST = [
+  {id:'mouseleft', label:'左键'},
+  {id:'mouseright', label:'右键'},
+  {id:'mousemiddle', label:'中键'},
+  {id:'mouseside2', label:'侧前'},
+  {id:'mouseside1', label:'侧后'}
+];
+
+const GP_LEFT = [
+  {id:'padlt', badge:'LT'}, {id:'padlb', badge:'LB'}, {id:'padl3', badge:'L3'},
+  {id:'paddpad', badge:'十字键'}, {id:'padback', badge:'View'}
+];
+const GP_RIGHT = [
+  {id:'padrt', badge:'RT'}, {id:'padrb', badge:'RB'}, {id:'pady', badge:'Y'},
+  {id:'padb', badge:'B'}, {id:'pada', badge:'A'}, {id:'padx', badge:'X'},
+  {id:'padr3', badge:'R3'}, {id:'padstart', badge:'Menu'}
+];
+
+let state = {
+  sheets: [],
+  selectedIdx: 0,
+  pageIdx: 0,
+  hudStyle: 0,
+  kbLayout: 68,
+  watchAuto: false,
+  peekKeyMode: 0,
+  unlockedMove: false,
+  runningProcs: []
+};
+
+let deviceMode = 'km'; // 'km' | 'gp'
+let editingKeyId = '';
+let sheetDialogMode = 'new'; // 'new' | 'bind'
+
+function post(obj) {
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(obj);
+  }
+}
+
+function curSheet() { return state.sheets[state.selectedIdx] || null; }
+function curPage() {
+  const s = curSheet();
+  if (!s || !s.pages || !s.pages.length) return null;
+  return s.pages[Math.min(state.pageIdx, s.pages.length - 1)];
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function renderInline(raw) {
+  let s = escHtml(raw || '');
+  // Replace fighting tokens
+  const arrows = {fwd:'→', right:'→', df:'↘', down:'↓', db:'↙', back:'←', left:'←', ub:'↖', up:'↑', uf:'↗'};
+  s = s.replace(/:([a-z]+):/gi, (_, t) => {
+    const k = t.toLowerCase();
+    if (arrows[k]) return `<span class="arrow-tok">${arrows[k]}</span>`;
+    return `<kbd>${t.toUpperCase()}</kbd>`;
+  });
+  s = s.replace(/`([^`]+)`/g, '<kbd>$1</kbd>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  return s;
+}
+
+const FRIENDLY_NAMES = {
+  mouseleft: '鼠标左键', mouseright: '鼠标右键', mousemiddle: '滚轮中键',
+  mouseside2: '鼠标侧前键', mouseside1: '鼠标侧后键',
+  padlt: '手柄 LT', padrt: '手柄 RT', padlb: '手柄 LB', padrb: '手柄 RB',
+  padl3: '手柄 左摇杆 L3', padr3: '手柄 右摇杆 R3', paddpad: '手柄 十字键',
+  padback: '手柄 View', padstart: '手柄 Menu',
+  pada: '手柄 A', padb: '手柄 B', padx: '手柄 X', pady: '手柄 Y'
+};
+
+let lastContextKey = '';
+function maybeAutoDeviceMode() {
+  const sh = curSheet();
+  const pg = curPage();
+  if (!sh || !pg) return;
+  const ctxKey = `${sh.id}#${state.pageIdx}`;
+  if (ctxKey === lastContextKey) return;
+  lastContextKey = ctxKey;
+  const keys = Object.keys(pg.keymap || {});
+  const hasPad = keys.some(k => k.startsWith('pad'));
+  const hasKm = keys.some(k => !k.startsWith('pad'));
+  if (hasPad && !hasKm) deviceMode = 'gp';
+  else if (hasKm && !hasPad) deviceMode = 'km';
+}
+
+function render() {
+  maybeAutoDeviceMode();
+  const app = document.getElementById('app');
+  app.classList.toggle('mode-gamepad', deviceMode === 'gp');
+  document.getElementById('btnModeKm').classList.toggle('active', deviceMode === 'km');
+  document.getElementById('btnModeGp').classList.toggle('active', deviceMode === 'gp');
+
+  // Profile Tabs (draggable to reorder + mouse wheel horizontal scroll)
+  const tabsEl = document.getElementById('profileTabs');
+  tabsEl.innerHTML = '';
+  let dragFromIdx = -1;
+  state.sheets.forEach((sh, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ptab' + (i === state.selectedIdx ? ' active' : '');
+    b.textContent = sh.title || sh.id;
+    b.draggable = true;
+    b.title = '点击切换 · 左右拖拽可排序';
+    b.onclick = () => post({ type: 'selectSheet', idx: i });
+
+    b.addEventListener('dragstart', (ev) => {
+      dragFromIdx = i;
+      b.classList.add('dragging');
+      ev.dataTransfer.effectAllowed = 'move';
+      ev.dataTransfer.setData('text/plain', String(i));
+    });
+    b.addEventListener('dragend', () => {
+      dragFromIdx = -1;
+      tabsEl.querySelectorAll('.ptab').forEach(el => el.classList.remove('dragging', 'drop-before', 'drop-after'));
+    });
+    b.addEventListener('dragover', (ev) => {
+      if (dragFromIdx < 0 || dragFromIdx === i) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'move';
+      const rect = b.getBoundingClientRect();
+      const before = (ev.clientX - rect.left) < rect.width / 2;
+      tabsEl.querySelectorAll('.ptab').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+      b.classList.add(before ? 'drop-before' : 'drop-after');
+    });
+    b.addEventListener('dragleave', () => {
+      b.classList.remove('drop-before', 'drop-after');
+    });
+    b.addEventListener('drop', (ev) => {
+      ev.preventDefault();
+      if (dragFromIdx < 0 || dragFromIdx === i) return;
+      const rect = b.getBoundingClientRect();
+      const before = (ev.clientX - rect.left) < rect.width / 2;
+      const list = state.sheets.map(s => s.id);
+      const [moved] = list.splice(dragFromIdx, 1);
+      let insertAt = i > dragFromIdx ? i - 1 : i;
+      if (!before) insertAt += 1;
+      list.splice(insertAt, 0, moved);
+      post({ type: 'reorderSheets', order: list });
+    });
+
+    tabsEl.appendChild(b);
+  });
+  const addB = document.createElement('button');
+  addB.type = 'button';
+  addB.className = 'ptab add';
+  addB.textContent = '+';
+  addB.title = '新建游戏方案';
+  addB.onclick = () => openSheetDialog('new');
+  tabsEl.appendChild(addB);
+
+  const sh = curSheet();
+  const pg = curPage();
+
+  // Scene Tabs & Process Button
+  const sceneEl = document.getElementById('sceneTabs');
+  sceneEl.innerHTML = '';
+  if (sh && sh.pages) {
+    sh.pages.forEach((p, idx) => {
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = 'scene-btn' + (idx === state.pageIdx ? ' active' : '');
+      sb.textContent = p.name || '默认';
+      sb.onclick = () => post({ type: 'selectPage', idx });
+      sceneEl.appendChild(sb);
+    });
+    const addS = document.createElement('button');
+    addS.type = 'button';
+    addS.className = 'scene-btn';
+    addS.textContent = '+ 新场景';
+    addS.onclick = () => {
+      document.getElementById('inpSceneName').value = '';
+      document.getElementById('dlgScene').showModal();
+    };
+    sceneEl.appendChild(addS);
+  }
+
+  const procBtn = document.getElementById('btnBindProc');
+  if (sh && sh.processes && sh.processes.length) {
+    procBtn.textContent = sh.processes.join(', ') + ' · 点击换绑';
+  } else {
+    procBtn.textContent = '全局通用 · 点击绑定进程';
+  }
+
+  const km = (pg && pg.keymap) ? pg.keymap : {};
+
+  // Keyboard (68-key 65% or 84-key 75%)
+  const kbLayout = (state.kbLayout === 84) ? 84 : 68;
+  document.getElementById('btnToggleLayout').textContent = kbLayout === 68 ? '65% (68键)' : '75% (84键)';
+  const kbEl = document.getElementById('kbChassis');
+  kbEl.innerHTML = '';
+
+  // In 68-key mode, show bound F1-F12 / ` keys cleanly in a subtle top Fn strip so no bindings vanish!
+  if (kbLayout === 68) {
+    const fnKeys = ['f1','f2','f3','f4','f5','f6','f7','f8','f9','f10','f11','f12','`'].filter(k => km[k]);
+    if (fnKeys.length) {
+      const strip = document.createElement('div');
+      strip.className = 'fn-strip';
+      strip.innerHTML = '<span>Fn 组合键</span>';
+      fnKeys.forEach(fk => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'fn-chip';
+        chip.innerHTML = `<span>${fk.toUpperCase()}</span>${escHtml(km[fk])}`;
+        chip.onclick = () => openKeyDialog(fk, fk.toUpperCase(), km[fk]);
+        strip.appendChild(chip);
+      });
+      kbEl.appendChild(strip);
+    }
+  }
+
+  const rowsToUse = kbLayout === 84 ? KB_ROWS_84 : KB_ROWS_68;
+  rowsToUse.forEach(row => {
+    const rEl = document.createElement('div');
+    rEl.className = 'kb-row';
+    row.forEach(item => {
+      const val = km[item.id] || '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      let cls = 'cap ' + item.w + (item.fn ? ' fn' : '');
+      if (val) cls += MOVE_KEYS.has(item.id) ? ' move' : ' hi';
+      btn.className = cls;
+      btn.title = val ? `${item.k}: ${val} (点击修改)` : `${item.k} (点击绑定)`;
+      btn.innerHTML = `<span class="cap-k">${escHtml(item.k)}</span>` +
+                      (val ? `<span class="cap-v">${escHtml(val)}</span>` : '');
+      btn.onclick = () => openKeyDialog(item.id, item.k, val);
+      rEl.appendChild(btn);
+    });
+    kbEl.appendChild(rEl);
+  });
+
+  // Mouse SVG & Table
+  const hasL = !!km['mouseleft'], hasR = !!km['mouseright'], hasM = !!km['mousemiddle'];
+  const hasS2 = !!km['mouseside2'], hasS1 = !!km['mouseside1'];
+  document.getElementById('svgLmb').setAttribute('fill', hasL ? '#d9dadf' : '#25252b');
+  document.getElementById('svgLmbT').setAttribute('fill', hasL ? '#141418' : '#666');
+  document.getElementById('svgRmb').setAttribute('fill', hasR ? '#35353e' : '#25252b');
+  document.getElementById('svgRmbT').setAttribute('fill', hasR ? '#efeff3' : '#666');
+  document.getElementById('svgMmb').setAttribute('stroke', hasM ? '#d9dadf' : '#52525c');
+  document.getElementById('svgSide2').setAttribute('fill', hasS2 ? '#d9dadf' : '#3a3a42');
+  document.getElementById('svgSide1').setAttribute('fill', hasS1 ? '#d9dadf' : '#3a3a42');
+
+  const mtEl = document.getElementById('mouseTable');
+  mtEl.innerHTML = '';
+  MOUSE_LIST.forEach(m => {
+    const val = km[m.id] || '';
+    const r = document.createElement('div');
+    r.className = 'mt-row';
+    r.innerHTML = `<span class="mt-k">${m.label}</span><span class="mt-v ${val ? '' : 'empty'}">${val ? escHtml(val) : '未绑定'}</span>`;
+    r.onclick = () => openKeyDialog(m.id, m.label, val);
+    mtEl.appendChild(r);
+  });
+
+  // Gamepad
+  const renderGpCol = (elId, list, reverse) => {
+    const el = document.getElementById(elId);
+    el.innerHTML = '';
+    list.forEach(item => {
+      const val = km[item.id] || '';
+      const row = document.createElement('div');
+      row.className = 'gp-row' + (val ? ' bound' : '');
+      const kHtml = `<span class="gp-key">${item.badge}</span>`;
+      const vHtml = `<span class="gp-val ${val ? '' : 'empty'}">${val ? escHtml(val) : '点击绑定'}</span>`;
+      row.innerHTML = reverse ? (vHtml + kHtml) : (kHtml + vHtml);
+      row.onclick = () => openKeyDialog(item.id, '手柄 ' + item.badge, val);
+      el.appendChild(row);
+    });
+  };
+  renderGpCol('gpLeft', GP_LEFT, false);
+  renderGpCol('gpRight', GP_RIGHT, true);
+  const gpSvgMap = {
+    padlt:'gpSvgLT', padrt:'gpSvgRT', padlb:'gpSvgLB', padrb:'gpSvgRB',
+    padl3:'gpSvgL3', padr3:'gpSvgR3', paddpad:'gpSvgDPad',
+    padback:'gpSvgBack', padstart:'gpSvgStart',
+    pada:'gpSvgA', padb:'gpSvgB', padx:'gpSvgX', pady:'gpSvgY'
+  };
+  Object.entries(gpSvgMap).forEach(([k, id]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('bound', !!km[k]);
+  });
+
+  // Cheats / Combos (Adaptive 1-col for long descriptions, 2-col for short moves -> ZERO truncation!)
+  const cg = document.getElementById('cheatsGrid');
+  cg.innerHTML = '';
+  const blocks = (pg && pg.blocks) ? pg.blocks : [];
+  const rows = [];
+  blocks.forEach((b, idx) => {
+    if (b.kind === 'h1' || b.kind === 'h2' || b.kind === 'h3' || b.kind === 'divider') return;
+    if (b.kind === 'table' && b.isHeader) return;
+    let leftRaw = '', rightRaw = '';
+    if (b.kind === 'table' && b.cells && b.cells.length >= 2) {
+      leftRaw = b.cells[0];
+      rightRaw = b.cells.slice(1).join(' · ');
+    } else {
+      const clean = (b.raw || '').replace(/^[-*]\s+/, '');
+      const sepMatch = clean.match(/^(.+?)\s*(?:[—:：]|->)\s*(.+)$/);
+      if (sepMatch) {
+        leftRaw = sepMatch[1];
+        rightRaw = sepMatch[2];
+      } else {
+        leftRaw = clean;
+      }
+    }
+    rows.push({ idx, leftRaw, rightRaw, totalLen: leftRaw.length + rightRaw.length });
+  });
+
+  const maxLen = rows.reduce((m, r) => Math.max(m, r.totalLen), 0);
+  cg.classList.toggle('two-col', rows.length > 3 && maxLen <= 34);
+
+  rows.forEach(r => {
+    const item = document.createElement('div');
+    item.className = 'cheat-item';
+    item.innerHTML =
+      `<span class="cheat-text">${renderInline(r.leftRaw)}</span>` +
+      `<span class="cheat-right">${renderInline(r.rightRaw)}</span>` +
+      `<button class="cheat-del" type="button" title="删除">×</button>`;
+    item.querySelector('.cheat-del').onclick = (ev) => {
+      ev.stopPropagation();
+      post({ type: 'deleteBlock', idx: r.idx });
+    };
+    cg.appendChild(item);
+  });
+  if (!rows.length) {
+    cg.innerHTML = '<div class="empty-hint">暂无连招或技巧记录，点击右上角「+ 添加招式」快速录入。</div>';
+  }
+
+  // Settings popover sync
+  document.getElementById('selKbLayout').value = String(kbLayout);
+  document.getElementById('selHudStyle').value = String(state.hudStyle || 0);
+  document.getElementById('swWatch').classList.toggle('on', !!state.watchAuto);
+  document.getElementById('selPeek').value = String(state.peekKeyMode || 0);
+  document.getElementById('swUnlock').classList.toggle('on', !!state.unlockedMove);
+}
+
+function openKeyDialog(keyId, displayName, curVal) {
+  editingKeyId = keyId;
+  document.getElementById('dlgKeyTitle').textContent = `编辑键位 · ${displayName}`;
+  const inp = document.getElementById('inpKeyVal');
+  inp.value = curVal || '';
+  document.getElementById('dlgKey').showModal();
+  setTimeout(() => { inp.focus(); inp.select(); }, 20);
+}
+
+function openSheetDialog(mode) {
+  sheetDialogMode = mode;
+  const sh = curSheet();
+  document.getElementById('dlgSheetTitle').textContent = mode === 'new' ? '新建游戏方案' : '绑定自动识别进程';
+  document.getElementById('fieldSheetName').style.display = mode === 'new' ? 'flex' : 'none';
+  document.getElementById('inpSheetName').value = '';
+  document.getElementById('inpProc').value = (mode === 'bind' && sh && sh.processes) ? sh.processes.join(', ') : '';
+  post({ type: 'listProcs' });
+  renderProcPicks();
+  document.getElementById('dlgSheet').showModal();
+}
+
+function renderProcPicks() {
+  const box = document.getElementById('procPicks');
+  box.innerHTML = '';
+  const list = state.runningProcs || [];
+  if (!list.length) {
+    box.innerHTML = '<div class="proc-pick-item"><span style="color:var(--text-3)">正在扫描当前运行窗口...</span></div>';
+    return;
+  }
+  list.forEach(p => {
+    const row = document.createElement('div');
+    row.className = 'proc-pick-item';
+    row.innerHTML = `<span>${escHtml(p.title || p.exe)}</span><span class="proc-pick-exe">${escHtml(p.exe)}</span>`;
+    row.onclick = () => {
+      document.getElementById('inpProc').value = p.exe;
+      if (sheetDialogMode === 'new' && !document.getElementById('inpSheetName').value.trim()) {
+        document.getElementById('inpSheetName').value = (p.title || p.exe.replace(/\.exe$/i,'')).slice(0, 20);
+      }
+    };
+    box.appendChild(row);
+  });
+}
+
+// Titlebar & subbar empty-space drag
+const onDragDown = (e) => {
+  if (e.button !== 0) return;
+  if (e.target.closest('button, input, select, a')) return;
+  e.preventDefault();
+  post({ type: 'drag' });
+};
+document.getElementById('titlebar').addEventListener('mousedown', onDragDown);
+document.getElementById('subbar').addEventListener('mousedown', onDragDown);
+
+// Profile tabs horizontal wheel scroll when many games exist
+document.getElementById('profileTabs').addEventListener('wheel', (e) => {
+  if (Math.abs(e.deltaY) > 0) {
+    e.currentTarget.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }
+}, { passive: false });
+
+// Layout quick toggle
+document.getElementById('btnToggleLayout').onclick = () => {
+  const next = (state.kbLayout === 84) ? 68 : 84;
+  post({ type: 'setPref', key: 'kbLayout', value: next });
+};
+document.getElementById('selKbLayout').onchange = (e) => {
+  post({ type: 'setPref', key: 'kbLayout', value: Number(e.target.value) });
+};
+
+// Topbar controls
+document.getElementById('btnModeKm').onclick = () => { deviceMode = 'km'; render(); };
+document.getElementById('btnModeGp').onclick = () => { deviceMode = 'gp'; render(); };
+document.getElementById('btnPinHud').onclick = () => post({ type: 'pinHud' });
+document.getElementById('btnHide').onclick = () => post({ type: 'hidePanel' });
+document.getElementById('btnClose').onclick = () => post({ type: 'hidePanel' });
+document.getElementById('btnBindProc').onclick = () => openSheetDialog('bind');
+
+// Mouse & Gamepad SVG direct clicks
+document.querySelectorAll('.m-part').forEach(el => {
+  el.addEventListener('click', () => {
+    const id = el.dataset.key;
+    const pg = curPage();
+    const cur = (pg && pg.keymap && pg.keymap[id]) ? pg.keymap[id] : '';
+    openKeyDialog(id, FRIENDLY_NAMES[id] || id.toUpperCase(), cur);
+  });
+});
+
+// Add move
+document.getElementById('btnAddMove').onclick = () => {
+  document.getElementById('inpMoveName').value = '';
+  document.getElementById('inpMoveCmd').value = '';
+  document.getElementById('dlgMove').showModal();
+};
+
+// Dialog submissions
+document.getElementById('btnClearKey').onclick = () => {
+  document.getElementById('inpKeyVal').value = '';
+  document.getElementById('dlgKey').close('ok');
+};
+document.getElementById('dlgKey').addEventListener('close', (e) => {
+  const rv = e.target.returnValue;
+  e.target.returnValue = '';
+  if (rv === 'ok' && editingKeyId) {
+    post({ type: 'setKey', key: editingKeyId, value: document.getElementById('inpKeyVal').value.trim() });
+  }
+});
+
+document.getElementById('dlgSheet').addEventListener('close', (e) => {
+  const rv = e.target.returnValue;
+  e.target.returnValue = '';
+  if (rv === 'ok') {
+    const proc = document.getElementById('inpProc').value.trim();
+    if (sheetDialogMode === 'new') {
+      const name = document.getElementById('inpSheetName').value.trim();
+      if (name) post({ type: 'createSheet', name, process: proc });
+    } else {
+      post({ type: 'bindProcess', process: proc });
+    }
+  }
+});
+
+document.getElementById('dlgScene').addEventListener('close', (e) => {
+  const rv = e.target.returnValue;
+  e.target.returnValue = '';
+  if (rv === 'ok') {
+    const name = document.getElementById('inpSceneName').value.trim();
+    if (name) post({ type: 'addPage', name });
+  }
+});
+
+document.getElementById('dlgMove').addEventListener('close', (e) => {
+  const rv = e.target.returnValue;
+  e.target.returnValue = '';
+  if (rv === 'ok') {
+    const name = document.getElementById('inpMoveName').value.trim();
+    const cmd = document.getElementById('inpMoveCmd').value.trim();
+    if (name || cmd) post({ type: 'addMove', name, cmd });
+  }
+});
+
+// Settings popover handlers
+document.getElementById('selHudStyle').onchange = (e) => post({ type: 'setPref', key: 'hudStyle', value: Number(e.target.value) });
+document.getElementById('swWatch').onclick = () => post({ type: 'setPref', key: 'watchAuto', value: !state.watchAuto });
+document.getElementById('selPeek').onchange = (e) => post({ type: 'setPref', key: 'peekKeyMode', value: Number(e.target.value) });
+document.getElementById('swUnlock').onclick = () => post({ type: 'setPref', key: 'unlockedMove', value: !state.unlockedMove });
+document.getElementById('btnOpenFolder').onclick = () => post({ type: 'openFolder' });
+let delConfirmTimer = 0;
+document.getElementById('btnDelSheet').onclick = (e) => {
+  if (state.sheets.length <= 1) return;
+  const btn = e.currentTarget;
+  if (btn.dataset.armed === '1') {
+    clearTimeout(delConfirmTimer);
+    btn.dataset.armed = '0';
+    btn.textContent = '删除当前方案';
+    btn.style.background = '';
+    post({ type: 'deleteSheet' });
+  } else {
+    btn.dataset.armed = '1';
+    btn.textContent = '再点确认删除';
+    btn.style.background = 'rgba(196, 43, 28, 0.52)';
+    clearTimeout(delConfirmTimer);
+    delConfirmTimer = setTimeout(() => {
+      btn.dataset.armed = '0';
+      btn.textContent = '删除当前方案';
+      btn.style.background = '';
+    }, 3000);
+  }
+};
+
+let paintedSent = false;
+// Receive state from C++
+if (window.chrome && window.chrome.webview) {
+  window.chrome.webview.addEventListener('message', (ev) => {
+    const msg = ev.data;
+    if (!msg) return;
+    if (msg.type === 'state') {
+      const prevProcs = state.runningProcs;
+      state = Object.assign(state, msg);
+      if (!msg.runningProcs) state.runningProcs = prevProcs;
+      render();
+      if (!paintedSent) {
+        paintedSent = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => post({ type: 'painted' })));
+      }
+    } else if (msg.type === 'procs') {
+      state.runningProcs = msg.list || [];
+      renderProcPicks();
+    }
+  });
+  post({ type: 'ready' });
+}
+</script>
+</body>
+</html>

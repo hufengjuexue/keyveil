@@ -7,865 +7,1013 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
-#include <tlhelp32.h>
 #include <shlobj.h>
-#include <objidl.h>
-#include <gdiplus.h>
-#include <string>
+#include <psapi.h>
+#include <ole2.h>
 #include <vector>
-#include <algorithm>
-#include <filesystem>
+#include <string>
+#include <map>
+#include <set>
 #include <fstream>
 #include <sstream>
+#include <algorithm>
+#include <filesystem>
+
 #include "md_parser.hpp"
-#include "renderer.hpp"
-#include "editor_dialogs.hpp"
+#include "json_mini.hpp"
+#include "webview_host.hpp"
+#include "hud_renderer.hpp"
 
 namespace fs = std::filesystem;
+using namespace keyveil;
 
-static const wchar_t* kWndClass = L"KeyveilOverlayClass";
-static const wchar_t* kMutexName = L"Local\\Keyveil_SingleInstance_Mutex";
-static const ULONG_PTR kIpcCmdMagic = 0x4B564C32; // "KVL2"
-static const UINT WM_TRAYICON = WM_APP + 1;
-
-static const int kHotKeyToggleBrowse = 1; // Alt + /
-static const int kHotKeyToggleFocus  = 2; // F9
-static const int kHotKeyCycleView    = 3; // F10
-static const int kHotKeyUnlockMove   = 4; // F8
-static const int kHotKeyCornerUL     = 5; // Alt + Left
-static const int kHotKeyCornerUR     = 6; // Alt + Up
-static const int kHotKeyCornerDR     = 7; // Alt + Right
-static const int kHotKeyCornerDL     = 8; // Alt + Down
-
-static const UINT_PTR kTimerWatch    = 1;
+static constexpr const wchar_t* kHudClass   = L"KeyveilHudOverlayClass";
+static constexpr const wchar_t* kMutexName  = L"Local\\KeyveilSingleInstanceMutexV2";
+static constexpr UINT WM_TRAYICON           = WM_APP + 101;
+static constexpr UINT_PTR kTimerTick        = 1;
+static constexpr ULONG_PTR kCopyDataMagic   = 0x4B564C32; // "KVL2"
 
 enum class RunMode { Standalone, Daemon, FollowExe };
 
-struct AppCtx {
-    HWND hwnd = nullptr;
-    std::wstring exeDir;
-    std::wstring sheetDir;
-    std::wstring statePath;
-    std::vector<keyveil::Sheet> sheets;
-    keyveil::RenderState render;
-
-    RunMode runMode = RunMode::Standalone;
-    std::wstring followExe;
-    bool followSeen = false;
-    ULONGLONG startTick = 0;
-
-    bool visible = false;
-    bool userHiddenFocus = false;
-    bool trayAdded = false;
-    HICON trayIcon = nullptr;
-    std::wstring lastAutoExe;
-    ULONGLONG lastDirScanTick = 0;
-    ULONGLONG lastMtimeCheck = 0;
-
-    bool dragging = false;
-    POINT dragOffset{};
-    bool peekActive = false;
-    ULONGLONG peekPressTick = 0;
+enum TrayCmd {
+    ID_TRAY_OPEN = 3001,
+    ID_TRAY_HUD,
+    ID_TRAY_STYLE,
+    ID_TRAY_WATCH,
+    ID_TRAY_UNLOCK,
+    ID_TRAY_FOLDER,
+    ID_TRAY_QUIT
 };
 
-static AppCtx g_app;
+enum HotkeyId {
+    HK_TOGGLE_PANEL = 1,
+    HK_UNLOCK_MOVE  = 2,
+    HK_NEXT_PAGE    = 3,
+    HK_TOGGLE_STYLE = 4
+};
 
-static bool DirExists(const std::wstring& p) {
-    DWORD attr = GetFileAttributesW(p.c_str());
-    return (attr != INVALID_FILE_ATTRIBUTES) && (attr & FILE_ATTRIBUTE_DIRECTORY);
+static HINSTANCE       g_hInst = nullptr;
+static HWND            g_hudHwnd = nullptr;
+static WebViewHost     g_panel;
+static D2DHudRenderer  g_hudRenderer;
+static std::vector<Sheet> g_sheets;
+static HudState        g_st;
+static std::wstring    g_sheetsDir;
+static std::wstring    g_stateIni;
+static std::vector<std::wstring> g_sheetOrder;
+static RunMode         g_mode = RunMode::Standalone;
+static bool            g_trayInstalled = false;
+static bool            g_hudVisible = false;
+static bool            g_userPinnedHud = false;
+static std::wstring    g_followExe;
+static bool            g_followSeen = false;
+static DWORD           g_followStartTick = 0;
+static bool            g_peekActive = false;
+static DWORD           g_peekDownTick = 0;
+static bool            g_draggingHud = false;
+static POINT           g_dragOffset{};
+
+// =========================================================================
+// Helpers: Paths, State INI, Resource HTML, Running Processes
+// =========================================================================
+static std::wstring GetConfigDir() {
+    wchar_t prof[MAX_PATH] = {};
+    if (GetEnvironmentVariableW(L"USERPROFILE", prof, MAX_PATH)) {
+        std::wstring d = std::wstring(prof) + L"\\.config";
+        CreateDirectoryW(d.c_str(), nullptr);
+        d += L"\\keyveil";
+        CreateDirectoryW(d.c_str(), nullptr);
+        return d;
+    }
+    return L".";
 }
 
-static std::wstring GetConfigRoot() {
-    wchar_t home[MAX_PATH]{};
-    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, 0, home))) {
-        return std::wstring(home) + L"\\.config\\keyveil";
-    }
-    return g_app.exeDir;
+static std::wstring GetSheetsDir() {
+    std::wstring d = GetConfigDir() + L"\\sheets";
+    CreateDirectoryW(d.c_str(), nullptr);
+    return d;
 }
 
-static std::wstring ResolveSheetDir(const std::wstring& exeDir) {
-    wchar_t envBuf[MAX_PATH * 2]{};
-    DWORD n = GetEnvironmentVariableW(L"KEYVEIL_DIR", envBuf, MAX_PATH * 2);
-    if (n > 0 && DirExists(envBuf)) return envBuf;
-
-    std::wstring d1 = exeDir + L"\\sheets";
-    if (DirExists(d1)) return d1;
-
-    std::wstring d2 = exeDir + L"\\cheatsheets";
-    if (DirExists(d2)) return d2;
-
-    wchar_t cwdBuf[MAX_PATH]{};
-    if (GetCurrentDirectoryW(MAX_PATH, cwdBuf)) {
-        std::wstring d3 = std::wstring(cwdBuf) + L"\\sheets";
-        if (DirExists(d3)) return d3;
-    }
-
-    std::wstring d4 = GetConfigRoot() + L"\\sheets";
-    fs::create_directories(d4);
-    return d4;
+static std::wstring LoadEmbeddedHtml() {
+    HRSRC hr = FindResourceW(g_hInst, MAKEINTRESOURCEW(101), RT_RCDATA);
+    if (!hr) return L"<html><body style='background:#18181b;color:#fff'>UI Resource Missing</body></html>";
+    HGLOBAL hg = LoadResource(g_hInst, hr);
+    DWORD sz = SizeofResource(g_hInst, hr);
+    const char* ptr = (const char*)LockResource(hg);
+    if (!ptr || sz == 0) return L"";
+    return Utf8ToWide(std::string(ptr, sz));
 }
 
 static void LoadStateIni() {
-    std::ifstream fin(g_app.statePath.c_str(), std::ios::binary);
+    std::ifstream fin{ fs::path(g_stateIni) };
     if (!fin) return;
-    std::string raw((std::istreambuf_iterator<char>(fin)), std::istreambuf_iterator<char>());
-    std::wstringstream ss(keyveil::Utf8ToWide(raw));
-    std::wstring ln;
-    while (std::getline(ss, ln)) {
-        ln = keyveil::Trim(ln);
-        size_t eq = ln.find(L'=');
-        if (eq == std::wstring::npos) continue;
-        std::wstring k = keyveil::Trim(ln.substr(0, eq));
-        std::wstring v = keyveil::Trim(ln.substr(eq + 1));
-        if (k == L"watch_auto") g_app.render.watchAuto = (v == L"1");
-        else if (k == L"used_only") g_app.render.usedKeysOnly = (v == L"1");
-        else if (k == L"peek_key_mode") { try { g_app.render.peekKeyMode = (std::max)(0, (std::min)(3, std::stoi(v))); } catch (...) {} }
-        else if (k.rfind(L"pos.", 0) == 0) {
-            std::wstring id = k.substr(4);
-            int x = 0, y = 0, a = 240, has = 0;
-            if (swscanf_s(v.c_str(), L"%d,%d,%d,%d", &has, &x, &y, &a) >= 3) {
-                keyveil::SheetRuntimePos p;
-                p.hasCustomPos = (has != 0);
-                p.x = x; p.y = y;
-                p.alpha = (BYTE)(std::max)(110, (std::min)(255, a));
-                g_app.render.posPrefs[id] = p;
+    std::string line;
+    while (std::getline(fin, line)) {
+        auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = line.substr(0, eq);
+        std::string v = line.substr(eq + 1);
+        while (!v.empty() && (v.back() == '\r' || v.back() == '\n')) v.pop_back();
+        if (k == "hudStyle") g_st.hudStyle = atoi(v.c_str());
+        else if (k == "kbLayout") g_st.kbLayout = atoi(v.c_str());
+        else if (k == "watchAuto") g_st.watchAuto = (v == "1");
+        else if (k == "peekKeyMode") g_st.peekKeyMode = atoi(v.c_str());
+        else if (k == "sheetOrder") {
+            g_sheetOrder.clear();
+            std::stringstream ss(v);
+            std::string item;
+            while (std::getline(ss, item, ',')) {
+                if (!item.empty()) g_sheetOrder.push_back(ToLower(Utf8ToWide(item)));
+            }
+        }
+        else if (k.rfind("pos.", 0) == 0) {
+            std::wstring id = Utf8ToWide(k.substr(4));
+            int x = 0, y = 0, op = 228, cust = 0;
+            if (sscanf(v.c_str(), "%d,%d,%d,%d", &cust, &x, &y, &op) >= 3) {
+                g_st.posPrefs[id] = { cust != 0, x, y, op > 0 ? op : 228 };
             }
         }
     }
 }
 
 static void SaveStateIni() {
-    fs::create_directories(fs::path(g_app.statePath).parent_path());
-    std::wstringstream ss;
-    ss << L"watch_auto=" << (g_app.render.watchAuto ? 1 : 0) << L"\n";
-    ss << L"used_only=" << (g_app.render.usedKeysOnly ? 1 : 0) << L"\n";
-    ss << L"peek_key_mode=" << g_app.render.peekKeyMode << L"\n";
-    for (const auto& kv : g_app.render.posPrefs) {
-        ss << L"pos." << kv.first << L"="
-           << (kv.second.hasCustomPos ? 1 : 0) << L","
-           << kv.second.x << L"," << kv.second.y << L"," << (int)kv.second.alpha << L"\n";
-    }
-    std::string utf8 = keyveil::WideToUtf8(ss.str());
-    std::ofstream fout(g_app.statePath.c_str(), std::ios::binary | std::ios::trunc);
-    if (fout) fout.write(utf8.data(), (std::streamsize)utf8.size());
-}
-
-static void EnsureTrayIcon(bool show) {
-    if (show && !g_app.trayAdded) {
-        if (!g_app.trayIcon) {
-            g_app.trayIcon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
-            if (!g_app.trayIcon) {
-                Gdiplus::Bitmap bmp(16, 16, PixelFormat32bppARGB);
-                Gdiplus::Graphics g(&bmp);
-                g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                Gdiplus::GraphicsPath p; keyveil::AddRoundRect(p, 1, 1, 14, 14, 4);
-                Gdiplus::SolidBrush bg(Gdiplus::Color(255, 138, 92, 224));
-                g.FillPath(&bg, &p);
-                Gdiplus::FontFamily ff(L"Segoe UI");
-                Gdiplus::Font f(&ff, 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-                Gdiplus::SolidBrush tb(Gdiplus::Color(255, 255, 232, 160));
-                Gdiplus::StringFormat cf; cf.SetAlignment(Gdiplus::StringAlignmentCenter); cf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-                g.DrawString(L"K", 1, &f, Gdiplus::RectF(0, 0, 16, 16), &cf, &tb);
-                bmp.GetHICON(&g_app.trayIcon);
-            }
+    std::ofstream fout(fs::path(g_stateIni), std::ios::trunc);
+    if (!fout) return;
+    fout << "hudStyle=" << g_st.hudStyle << "\n";
+    fout << "kbLayout=" << g_st.kbLayout << "\n";
+    fout << "watchAuto=" << (g_st.watchAuto ? 1 : 0) << "\n";
+    fout << "peekKeyMode=" << g_st.peekKeyMode << "\n";
+    if (!g_sheetOrder.empty()) {
+        fout << "sheetOrder=";
+        for (size_t i = 0; i < g_sheetOrder.size(); ++i) {
+            if (i > 0) fout << ",";
+            fout << WideToUtf8(g_sheetOrder[i]);
         }
-        NOTIFYICONDATAW nid{ sizeof(nid) };
-        nid.hWnd = g_app.hwnd;
-        nid.uID = 1;
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        nid.uCallbackMessage = WM_TRAYICON;
-        nid.hIcon = g_app.trayIcon;
-        wcscpy_s(nid.szTip, L"Keyveil · 单击打开 / 右键菜单 (Alt+/)");
-        Shell_NotifyIconW(NIM_ADD, &nid);
-        g_app.trayAdded = true;
-    } else if (!show && g_app.trayAdded) {
-        NOTIFYICONDATAW nid{ sizeof(nid) };
-        nid.hWnd = g_app.hwnd;
-        nid.uID = 1;
-        Shell_NotifyIconW(NIM_DELETE, &nid);
-        g_app.trayAdded = false;
+        fout << "\n";
+    }
+    for (const auto& kv : g_st.posPrefs) {
+        fout << "pos." << WideToUtf8(kv.first) << "="
+             << (kv.second.customPos ? 1 : 0) << ","
+             << kv.second.x << "," << kv.second.y << ","
+             << kv.second.opacity << "\n";
     }
 }
 
-static void LoadAllSheets(bool keepSelection) {
-    std::wstring prevId;
-    if (keepSelection && !g_app.sheets.empty() && g_app.render.selectedIdx >= 0 && g_app.render.selectedIdx < (int)g_app.sheets.size()) {
-        prevId = g_app.sheets[g_app.render.selectedIdx].id;
+static void ReloadSheets(const std::wstring& keepId = L"") {
+    std::wstring prevId = keepId;
+    if (prevId.empty() && g_st.selectedIdx >= 0 && g_st.selectedIdx < (int)g_sheets.size()) {
+        prevId = g_sheets[g_st.selectedIdx].id;
     }
-    std::vector<keyveil::Sheet> loaded;
-    if (DirExists(g_app.sheetDir)) {
-        std::vector<fs::path> mdPaths;
-        for (const auto& entry : fs::directory_iterator(g_app.sheetDir)) {
-            if (entry.is_regular_file() && keyveil::ToLower(entry.path().extension().wstring()) == L".md") {
-                mdPaths.push_back(entry.path());
+    g_sheets.clear();
+    std::error_code ec;
+    if (fs::exists(g_sheetsDir, ec)) {
+        for (const auto& entry : fs::directory_iterator(g_sheetsDir, ec)) {
+            if (!entry.is_regular_file()) continue;
+            if (ToLower(entry.path().extension().wstring()) == L".md") {
+                g_sheets.push_back(ParseMarkdownFile(entry.path().wstring()));
             }
         }
-        std::sort(mdPaths.begin(), mdPaths.end());
-        for (const auto& p : mdPaths) loaded.push_back(keyveil::ParseMarkdownFile(p.wstring()));
     }
-    g_app.sheets = std::move(loaded);
-    if (g_app.sheets.empty()) { g_app.render.selectedIdx = 0; g_app.render.pageIdx = 0; return; }
+    auto orderRank = [](const std::wstring& id) -> int {
+        std::wstring lo = ToLower(id);
+        for (size_t i = 0; i < g_sheetOrder.size(); ++i) {
+            if (g_sheetOrder[i] == lo) return (int)i;
+        }
+        return 100000;
+    };
+    std::sort(g_sheets.begin(), g_sheets.end(), [&](const Sheet& a, const Sheet& b) {
+        int ra = orderRank(a.id), rb = orderRank(b.id);
+        if (ra != rb) return ra < rb;
+        return a.title < b.title;
+    });
+    if (g_sheets.empty()) {
+        Sheet def;
+        def.id = L"default";
+        def.title = L"默认方案";
+        def.path = g_sheetsDir + L"\\default.md";
+        def.pages.push_back({ L"默认", {}, {} });
+        SaveSheetToMarkdown(def);
+        g_sheets.push_back(def);
+    }
+    g_st.selectedIdx = 0;
     if (!prevId.empty()) {
-        for (int i = 0; i < (int)g_app.sheets.size(); ++i) {
-            if (keyveil::ToLower(g_app.sheets[i].id) == keyveil::ToLower(prevId)) {
-                g_app.render.selectedIdx = i;
-                g_app.render.pageIdx = (std::min)(g_app.render.pageIdx, (int)g_app.sheets[i].pages.size() - 1);
-                if (g_app.render.pageIdx < 0) g_app.render.pageIdx = 0;
-                return;
+        std::wstring lo = ToLower(prevId);
+        for (size_t i = 0; i < g_sheets.size(); ++i) {
+            if (ToLower(g_sheets[i].id) == lo) {
+                g_st.selectedIdx = (int)i;
+                break;
             }
         }
     }
-    g_app.render.selectedIdx = (std::max)(0, (std::min)(g_app.render.selectedIdx, (int)g_app.sheets.size() - 1));
-    g_app.render.pageIdx = 0;
+    if (g_st.pageIdx >= (int)g_sheets[g_st.selectedIdx].pages.size()) g_st.pageIdx = 0;
 }
 
-static int FindSheetIndex(const std::wstring& query) {
-    std::wstring q = keyveil::ToLower(query);
-    for (int i = 0; i < (int)g_app.sheets.size(); ++i) {
-        if (keyveil::ToLower(g_app.sheets[i].id) == q || keyveil::ToLower(g_app.sheets[i].title) == q) return i;
-    }
-    if (GetFileAttributesW(query.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        keyveil::Sheet custom = keyveil::ParseMarkdownFile(query);
-        for (int i = 0; i < (int)g_app.sheets.size(); ++i) {
-            if (keyveil::ToLower(g_app.sheets[i].path) == keyveil::ToLower(custom.path)) return i;
-        }
-        g_app.sheets.push_back(custom);
-        return (int)g_app.sheets.size() - 1;
-    }
-    return -1;
-}
-
-static std::wstring GetForegroundExeName() {
-    HWND fg = GetForegroundWindow();
-    if (!fg || fg == g_app.hwnd) return L"";
-    DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
-    if (!pid) return L"";
-    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!hProc) return L"";
-    wchar_t buf[MAX_PATH]{};
+static std::wstring GetProcessExeName(DWORD pid) {
+    HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hp) return L"";
+    wchar_t path[MAX_PATH] = {};
     DWORD sz = MAX_PATH;
-    std::wstring res;
-    if (QueryFullProcessImageNameW(hProc, 0, buf, &sz)) {
-        const wchar_t* sl = wcsrchr(buf, L'\\');
-        res = keyveil::ToLower(sl ? sl + 1 : buf);
+    std::wstring name;
+    if (QueryFullProcessImageNameW(hp, 0, path, &sz)) {
+        const wchar_t* sl = wcsrchr(path, L'\\');
+        name = sl ? (sl + 1) : path;
     }
-    CloseHandle(hProc);
-    return res;
+    CloseHandle(hp);
+    return name;
 }
 
 static bool IsProcessRunning(const std::wstring& exeLower) {
-    if (exeLower.empty()) return false;
-    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) return false;
-    PROCESSENTRY32W pe{ sizeof(pe) };
-    bool found = false;
-    if (Process32FirstW(snap, &pe)) {
-        do {
-            if (keyveil::ToLower(pe.szExeFile) == exeLower) { found = true; break; }
-        } while (Process32NextW(snap, &pe));
+    DWORD pids[2048] = {}, needed = 0;
+    if (!EnumProcesses(pids, sizeof(pids), &needed)) return false;
+    DWORD count = needed / sizeof(DWORD);
+    for (DWORD i = 0; i < count; ++i) {
+        if (!pids[i]) continue;
+        std::wstring n = ToLower(GetProcessExeName(pids[i]));
+        if (!n.empty() && n == exeLower) return true;
     }
-    CloseHandle(snap);
-    return found;
+    return false;
 }
 
-static void ApplyWindowStyle() {
-    LONG_PTR ex = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW;
-    if (!g_app.render.browseMode && !g_app.render.unlockedMove) {
-        ex |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
-    }
-    SetWindowLongPtrW(g_app.hwnd, GWL_EXSTYLE, ex);
+struct RunningWinInfo { std::wstring title; std::wstring exe; };
+
+static std::vector<RunningWinInfo> ListRunningWindows() {
+    std::vector<RunningWinInfo> out;
+    std::set<std::wstring> seen;
+    auto cb = [](HWND h, LPARAM lp) -> BOOL {
+        if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) != nullptr) return TRUE;
+        wchar_t t[256] = {};
+        if (GetWindowTextW(h, t, 256) <= 0) return TRUE;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == GetCurrentProcessId()) return TRUE;
+        std::wstring exe = GetProcessExeName(pid);
+        if (exe.empty()) return TRUE;
+        std::wstring lo = ToLower(exe);
+        if (lo == L"explorer.exe" || lo == L"textinputhost.exe" || lo == L"applicationframehost.exe") return TRUE;
+        auto* vec = reinterpret_cast<std::vector<RunningWinInfo>*>(lp);
+        for (const auto& item : *vec) {
+            if (ToLower(item.exe) == lo) return TRUE;
+        }
+        vec->push_back({ t, exe });
+        return TRUE;
+    };
+    EnumWindows(cb, reinterpret_cast<LPARAM>(&out));
+    return out;
 }
 
-static void ShowOverlay(bool activateIfBrowse) {
-    ApplyWindowStyle();
-    keyveil::RenderWindow(g_app.hwnd, g_app.sheets, g_app.render);
-    if (g_app.render.browseMode && activateIfBrowse) {
-        ShowWindow(g_app.hwnd, SW_SHOW);
-        SetForegroundWindow(g_app.hwnd);
+// =========================================================================
+// HUD Control & Tray Icon
+// =========================================================================
+static void ApplyHudMouseStyle() {
+    if (!g_hudHwnd) return;
+    LONG_PTR ex = GetWindowLongPtrW(g_hudHwnd, GWL_EXSTYLE);
+    if (g_st.unlockedMove) ex &= ~WS_EX_TRANSPARENT;
+    else ex |= WS_EX_TRANSPARENT;
+    SetWindowLongPtrW(g_hudHwnd, GWL_EXSTYLE, ex);
+}
+
+static void RenderHud() {
+    if (!g_hudHwnd) return;
+    ApplyHudMouseStyle();
+    g_hudRenderer.Render(g_hudHwnd, g_sheets, g_st);
+}
+
+static void SetHudVisible(bool vis) {
+    g_hudVisible = vis;
+    if (!g_hudHwnd) return;
+    if (vis) {
+        RenderHud();
+        ShowWindow(g_hudHwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(g_hudHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     } else {
-        ShowWindow(g_app.hwnd, SW_SHOWNOACTIVATE);
+        ShowWindow(g_hudHwnd, SW_HIDE);
     }
-    SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-        SWP_NOMOVE | SWP_NOSIZE | ((g_app.render.browseMode && activateIfBrowse) ? 0 : SWP_NOACTIVATE));
-    g_app.visible = true;
 }
 
-static void HideOverlay() {
-    g_app.render.unlockedMove = false;
-    ShowWindow(g_app.hwnd, SW_HIDE);
-    g_app.visible = false;
+static void EnsureTrayIcon() {
+    if (g_trayInstalled || !g_hudHwnd) return;
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = g_hudHwnd;
+    nid.uID = 1;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAYICON;
+    nid.hIcon = LoadIconW(g_hInst, MAKEINTRESOURCEW(1));
+    if (!nid.hIcon) nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wcscpy_s(nid.szTip, L"Keyveil — 左键打开 / 右键菜单");
+    if (Shell_NotifyIconW(NIM_ADD, &nid)) g_trayInstalled = true;
 }
 
-static void DismissBrowse() {
-    if (g_app.runMode == RunMode::Standalone && !g_app.render.watchAuto) {
+static void RemoveTrayIcon() {
+    if (!g_trayInstalled || !g_hudHwnd) return;
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = g_hudHwnd;
+    nid.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &nid);
+    g_trayInstalled = false;
+}
+
+// =========================================================================
+// WebView2 Main Panel <-> C++ JSON Bridge
+// =========================================================================
+static std::string BuildStateJson() {
+    std::ostringstream os;
+    os << "{\"type\":\"state\""
+       << ",\"selectedIdx\":" << g_st.selectedIdx
+       << ",\"pageIdx\":" << g_st.pageIdx
+       << ",\"hudStyle\":" << g_st.hudStyle
+       << ",\"kbLayout\":" << g_st.kbLayout
+       << ",\"watchAuto\":" << (g_st.watchAuto ? "true" : "false")
+       << ",\"peekKeyMode\":" << g_st.peekKeyMode
+       << ",\"unlockedMove\":" << (g_st.unlockedMove ? "true" : "false")
+       << ",\"sheets\":[";
+    for (size_t i = 0; i < g_sheets.size(); ++i) {
+        const auto& sh = g_sheets[i];
+        if (i > 0) os << ",";
+        os << "{\"id\":" << JsonEscapeW(sh.id)
+           << ",\"title\":" << JsonEscapeW(sh.title)
+           << ",\"processes\":[";
+        for (size_t k = 0; k < sh.processes.size(); ++k) {
+            if (k > 0) os << ",";
+            os << JsonEscapeW(sh.processes[k]);
+        }
+        os << "],\"pages\":[";
+        for (size_t p = 0; p < sh.pages.size(); ++p) {
+            const auto& pg = sh.pages[p];
+            if (p > 0) os << ",";
+            os << "{\"name\":" << JsonEscapeW(pg.name) << ",\"keymap\":{";
+            bool firstK = true;
+            for (const auto& kv : pg.keymap) {
+                if (!firstK) os << ",";
+                firstK = false;
+                os << JsonEscapeW(kv.first) << ":" << JsonEscapeW(kv.second);
+            }
+            os << "},\"blocks\":[";
+            for (size_t b = 0; b < pg.blocks.size(); ++b) {
+                const auto& blk = pg.blocks[b];
+                if (b > 0) os << ",";
+                const char* ks = "p";
+                switch (blk.kind) {
+                    case BlockKind::H1: ks = "h1"; break;
+                    case BlockKind::H2: ks = "h2"; break;
+                    case BlockKind::H3: ks = "h3"; break;
+                    case BlockKind::ListItem: ks = "li"; break;
+                    case BlockKind::TableRow: ks = "table"; break;
+                    case BlockKind::Divider: ks = "divider"; break;
+                    default: ks = "p"; break;
+                }
+                os << "{\"kind\":\"" << ks << "\",\"isHeader\":" << (blk.isTableHeader ? "true" : "false")
+                   << ",\"raw\":" << JsonEscapeW(blk.rawLine) << ",\"cells\":[";
+                for (size_t c = 0; c < blk.cells.size(); ++c) {
+                    if (c > 0) os << ",";
+                    std::wstring joined;
+                    for (const auto& sp : blk.cells[c]) {
+                        if (sp.kind == InlineKind::Code) joined += L"`" + sp.text + L"`";
+                        else if (sp.kind == InlineKind::Arrow) joined += L":" + sp.text + L":";
+                        else joined += sp.text;
+                    }
+                    os << JsonEscapeW(joined);
+                }
+                os << "]}";
+            }
+            os << "]}";
+        }
+        os << "]}";
+    }
+    os << "]}";
+    return os.str();
+}
+
+static void PushStateToPanel() {
+    if (g_panel.IsOpen()) g_panel.PostJson(BuildStateJson());
+}
+
+static void HandlePanelMessage(const std::string& jsonStr) {
+    JVal msg = ParseJson(jsonStr);
+    std::string type = msg.str("type");
+
+    if (type == "ready") {
+        PushStateToPanel();
+        return;
+    }
+    if (type == "painted") {
+        g_panel.RevealIfHidden();
+        return;
+    }
+    if (type == "drag") {
+        g_panel.StartWindowDrag();
+        return;
+    }
+    if (type == "hidePanel") {
+        // Destroy WebView2 completely -> zero background Chromium process!
+        g_panel.CloseAndRelease();
+        return;
+    }
+    if (type == "pinHud") {
+        g_panel.CloseAndRelease();
+        g_userPinnedHud = true;
+        SetHudVisible(true);
+        return;
+    }
+    if (type == "selectSheet") {
+        int idx = msg.num("idx", 0);
+        if (idx >= 0 && idx < (int)g_sheets.size()) {
+            g_st.selectedIdx = idx;
+            g_st.pageIdx = 0;
+            PushStateToPanel();
+            if (g_hudVisible) RenderHud();
+        }
+        return;
+    }
+    if (type == "reorderSheets") {
+        const JVal* arr = msg.get("order");
+        if (arr && arr->type == JVal::Arr && !arr->a.empty()) {
+            std::wstring curId = (!g_sheets.empty() && g_st.selectedIdx < (int)g_sheets.size())
+                ? g_sheets[g_st.selectedIdx].id : L"";
+            g_sheetOrder.clear();
+            for (const auto& item : arr->a) {
+                if (item.type == JVal::Str && !item.s.empty()) {
+                    g_sheetOrder.push_back(ToLower(Utf8ToWide(item.s)));
+                }
+            }
+            SaveStateIni();
+            ReloadSheets(curId);
+            PushStateToPanel();
+        }
+        return;
+    }
+    if (type == "selectPage") {
+        int idx = msg.num("idx", 0);
+        if (g_st.selectedIdx >= 0 && g_st.selectedIdx < (int)g_sheets.size()) {
+            auto& pages = g_sheets[g_st.selectedIdx].pages;
+            if (idx >= 0 && idx < (int)pages.size()) {
+                g_st.pageIdx = idx;
+                PushStateToPanel();
+                if (g_hudVisible) RenderHud();
+            }
+        }
+        return;
+    }
+    if (type == "setKey") {
+        if (g_sheets.empty()) return;
+        auto& sh = g_sheets[g_st.selectedIdx];
+        if (sh.pages.empty()) sh.pages.push_back({ L"默认", {}, {} });
+        auto& pg = sh.pages[(std::min)(g_st.pageIdx, (int)sh.pages.size() - 1)];
+        std::wstring k = NormalizeKeyId(msg.wstr("key"));
+        std::wstring v = Trim(msg.wstr("value"));
+        if (v.empty()) pg.keymap.erase(k);
+        else pg.keymap[k] = v;
+        SaveSheetToMarkdown(sh);
+        PushStateToPanel();
+        if (g_hudVisible) RenderHud();
+        return;
+    }
+    if (type == "listProcs") {
+        auto list = ListRunningWindows();
+        std::ostringstream os;
+        os << "{\"type\":\"procs\",\"list\":[";
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (i > 0) os << ",";
+            os << "{\"title\":" << JsonEscapeW(list[i].title) << ",\"exe\":" << JsonEscapeW(list[i].exe) << "}";
+        }
+        os << "]}";
+        g_panel.PostJson(os.str());
+        return;
+    }
+    if (type == "createSheet") {
+        std::wstring name = Trim(msg.wstr("name"));
+        std::wstring proc = Trim(msg.wstr("process"));
+        if (name.empty()) return;
+        std::wstring slug;
+        for (wchar_t c : name) {
+            if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9')) slug.push_back((wchar_t)towlower(c));
+            else if (c == L' ' || c == L'-' || c == L'_') slug.push_back(L'-');
+        }
+        if (slug.empty()) slug = L"game-" + std::to_wstring(GetTickCount());
+        std::wstring baseSlug = slug;
+        int suffix = 2;
+        while (fs::exists(fs::path(g_sheetsDir + L"\\" + slug + L".md"))) {
+            slug = baseSlug + L"-" + std::to_wstring(suffix++);
+        }
+        Sheet ns;
+        ns.id = slug;
+        ns.title = name;
+        ns.path = g_sheetsDir + L"\\" + slug + L".md";
+        if (!proc.empty()) {
+            std::wstringstream ss(proc);
+            std::wstring item;
+            while (std::getline(ss, item, L',')) {
+                item = Trim(item);
+                if (!item.empty()) ns.processes.push_back(item);
+            }
+        }
+        ns.pages.push_back({ L"默认", {}, {} });
+        SaveSheetToMarkdown(ns);
+        ReloadSheets(ns.id);
+        PushStateToPanel();
+        if (g_hudVisible) RenderHud();
+        return;
+    }
+    if (type == "bindProcess") {
+        if (g_sheets.empty()) return;
+        auto& sh = g_sheets[g_st.selectedIdx];
+        sh.processes.clear();
+        std::wstring proc = Trim(msg.wstr("process"));
+        std::wstringstream ss(proc);
+        std::wstring item;
+        while (std::getline(ss, item, L',')) {
+            item = Trim(item);
+            if (!item.empty()) sh.processes.push_back(item);
+        }
+        SaveSheetToMarkdown(sh);
+        PushStateToPanel();
+        return;
+    }
+    if (type == "addPage") {
+        if (g_sheets.empty()) return;
+        std::wstring name = Trim(msg.wstr("name"));
+        if (name.empty()) return;
+        auto& sh = g_sheets[g_st.selectedIdx];
+        sh.pages.push_back({ name, {}, {} });
+        g_st.pageIdx = (int)sh.pages.size() - 1;
+        SaveSheetToMarkdown(sh);
+        PushStateToPanel();
+        if (g_hudVisible) RenderHud();
+        return;
+    }
+    if (type == "addMove") {
+        if (g_sheets.empty()) return;
+        auto& sh = g_sheets[g_st.selectedIdx];
+        if (sh.pages.empty()) sh.pages.push_back({ L"默认", {}, {} });
+        auto& pg = sh.pages[(std::min)(g_st.pageIdx, (int)sh.pages.size() - 1)];
+        std::wstring name = Trim(msg.wstr("name"));
+        std::wstring cmd = Trim(msg.wstr("cmd"));
+        std::wstring raw = L"- ";
+        if (!name.empty() && !cmd.empty()) raw += L"**" + name + L"** — " + cmd;
+        else raw += (!name.empty() ? name : cmd);
+        pg.blocks.push_back({ BlockKind::ListItem, false, raw, { ParseInline(raw.substr(2)) } });
+        SaveSheetToMarkdown(sh);
+        PushStateToPanel();
+        if (g_hudVisible) RenderHud();
+        return;
+    }
+    if (type == "deleteBlock") {
+        if (g_sheets.empty()) return;
+        auto& sh = g_sheets[g_st.selectedIdx];
+        if (sh.pages.empty()) return;
+        auto& pg = sh.pages[(std::min)(g_st.pageIdx, (int)sh.pages.size() - 1)];
+        int idx = msg.num("idx", -1);
+        if (idx >= 0 && idx < (int)pg.blocks.size()) {
+            pg.blocks.erase(pg.blocks.begin() + idx);
+            SaveSheetToMarkdown(sh);
+            PushStateToPanel();
+            if (g_hudVisible) RenderHud();
+        }
+        return;
+    }
+    if (type == "deleteSheet") {
+        if (g_sheets.size() <= 1) return;
+        std::wstring path = g_sheets[g_st.selectedIdx].path;
+        DeleteFileW(path.c_str());
+        ReloadSheets();
+        PushStateToPanel();
+        if (g_hudVisible) RenderHud();
+        return;
+    }
+    if (type == "setPref") {
+        std::string k = msg.str("key");
+        if (k == "hudStyle") g_st.hudStyle = msg.num("value", 0);
+        else if (k == "kbLayout") g_st.kbLayout = msg.num("value", 68);
+        else if (k == "watchAuto") g_st.watchAuto = msg.flag("value", false);
+        else if (k == "peekKeyMode") g_st.peekKeyMode = msg.num("value", 0);
+        else if (k == "unlockedMove") g_st.unlockedMove = msg.flag("value", false);
+        SaveStateIni();
+        PushStateToPanel();
+        if (g_hudVisible) RenderHud();
+        return;
+    }
+    if (type == "openFolder") {
+        ShellExecuteW(nullptr, L"open", g_sheetsDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+}
+
+static void OpenMainPanel() {
+    g_panel.onMessage = HandlePanelMessage;
+    g_panel.onReady = []() { PushStateToPanel(); };
+    g_panel.onClosed = []() {};
+    g_panel.Open(g_hInst, LoadEmbeddedHtml(), 1180, 648);
+}
+
+static void ToggleMainPanel() {
+    if (g_panel.IsOpen()) g_panel.CloseAndRelease();
+    else OpenMainPanel();
+}
+
+// =========================================================================
+// Command-line & Single-Instance IPC Processing
+// =========================================================================
+static void ProcessArgs(const std::vector<std::wstring>& args, bool fromIpc) {
+    std::wstring reqSheet;
+    std::wstring reqFollow;
+    bool reqTray = false, reqToggle = false, reqQuit = false, reqWatch = false;
+    int reqStyle = -1;
+    int reqPeek = -1;
+
+    for (size_t i = 0; i < args.size(); ++i) {
+        std::wstring a = ToLower(args[i]);
+        if ((a == L"--sheet" || a == L"-s") && i + 1 < args.size()) reqSheet = args[++i];
+        else if (a == L"--follow" && i + 1 < args.size()) reqFollow = args[++i];
+        else if (a == L"--tray") reqTray = true;
+        else if (a == L"--toggle") reqToggle = true;
+        else if (a == L"--quit") reqQuit = true;
+        else if (a == L"--watch") reqWatch = true;
+        else if (a == L"--used-only") reqStyle = 1;
+        else if (a == L"--peek" && i + 1 < args.size()) {
+            std::wstring p = ToLower(args[++i]);
+            if (p == L"~" || p == L"tilde" || p == L"1") reqPeek = 1;
+            else if (p == L"alt" || p == L"lalt" || p == L"2") reqPeek = 2;
+            else if (p == L"caps" || p == L"capslock" || p == L"3") reqPeek = 3;
+            else reqPeek = 0;
+        }
+    }
+
+    if (reqQuit) {
+        g_panel.CloseAndRelease();
+        RemoveTrayIcon();
         PostQuitMessage(0);
-    } else {
-        HideOverlay();
-    }
-}
-
-static std::wstring MakeSafeSlug(const std::wstring& title) {
-    std::wstring s;
-    for (wchar_t c : title) {
-        if ((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'-' || c == L'_') {
-            s.push_back((wchar_t)towlower(c));
-        } else if (c == L' ') {
-            s.push_back(L'-');
-        }
-    }
-    if (s.empty()) s = L"game-" + std::to_wstring(GetTickCount64() % 100000);
-    return s;
-}
-
-static void ProcessArgs(int argc, wchar_t** argv, bool isIpc) {
-    bool hasToggle = false, hasHide = false, hasShow = false, hasQuit = false, hasWatch = false, hasOneshot = false, hasTray = false;
-    std::wstring sheetArg, followArg, dirArg;
-
-    for (int i = 1; i < argc; ++i) {
-        std::wstring a = argv[i];
-        if (a == L"--toggle" || a == L"-t") hasToggle = true;
-        else if (a == L"--hide") hasHide = true;
-        else if (a == L"--show") hasShow = true;
-        else if (a == L"--quit" || a == L"-q") hasQuit = true;
-        else if (a == L"--watch" || a == L"-w") hasWatch = true;
-        else if (a == L"--tray") hasTray = true;
-        else if (a == L"--oneshot") hasOneshot = true;
-        else if (a == L"--used-only") g_app.render.usedKeysOnly = true;
-        else if (a == L"--all-keys") g_app.render.usedKeysOnly = false;
-        else if ((a == L"--sheet" || a == L"-s" || a == L"-f" || a == L"--file") && i + 1 < argc) sheetArg = argv[++i];
-        else if (a == L"--follow" && i + 1 < argc) followArg = argv[++i];
-        else if (a == L"--dir" && i + 1 < argc) dirArg = argv[++i];
-        else if (!a.empty() && a[0] != L'-') sheetArg = a;
-    }
-
-    if (hasQuit) { PostQuitMessage(0); return; }
-    if (!dirArg.empty() && DirExists(dirArg)) {
-        g_app.sheetDir = dirArg;
-        LoadAllSheets(false);
-    } else {
-        LoadAllSheets(true);
-    }
-    if (hasWatch) {
-        g_app.render.watchAuto = true;
-        if (g_app.runMode == RunMode::Standalone) g_app.runMode = RunMode::Daemon;
-        EnsureTrayIcon(true);
-    }
-    if (hasTray && !hasOneshot) {
-        if (g_app.runMode == RunMode::Standalone) g_app.runMode = RunMode::Daemon;
-        EnsureTrayIcon(true);
-    }
-    if (!followArg.empty() && !(isIpc && g_app.runMode == RunMode::Daemon)) {
-        g_app.runMode = RunMode::FollowExe;
-        g_app.followExe = keyveil::ToLower(followArg);
-        g_app.followSeen = false;
-        g_app.startTick = GetTickCount64();
-    }
-
-    if (!sheetArg.empty()) {
-        int idx = FindSheetIndex(sheetArg);
-        if (idx >= 0) {
-            if (isIpc && g_app.visible && !g_app.render.browseMode && g_app.render.selectedIdx == idx) {
-                HideOverlay();
-                return;
-            }
-            g_app.render.selectedIdx = idx;
-            g_app.render.pageIdx = 0;
-            g_app.render.browseMode = false;
-            g_app.userHiddenFocus = false;
-            if (g_app.runMode == RunMode::FollowExe) {
-                if (GetForegroundExeName() == g_app.followExe) ShowOverlay(false);
-                else HideOverlay();
-            } else {
-                ShowOverlay(false);
-            }
-            return;
-        }
-    }
-
-    if (hasHide) {
-        if (g_app.runMode == RunMode::Standalone) g_app.runMode = RunMode::Daemon;
-        EnsureTrayIcon(true);
-        HideOverlay();
         return;
     }
-    if (hasToggle) {
-        if (g_app.runMode == RunMode::Standalone) g_app.runMode = RunMode::Daemon;
-        EnsureTrayIcon(true);
-        if (g_app.visible && g_app.render.browseMode) HideOverlay();
-        else { g_app.render.browseMode = true; g_app.render.scrollY = 0; ShowOverlay(true); }
+    if (reqStyle >= 0) g_st.hudStyle = reqStyle;
+    if (reqPeek >= 0) g_st.peekKeyMode = reqPeek;
+    if (reqWatch) g_st.watchAuto = true;
+
+    if (!reqSheet.empty()) {
+        ReloadSheets(reqSheet);
+    }
+
+    if (!reqFollow.empty()) {
+        g_followExe = ToLower(reqFollow);
+        g_followSeen = IsProcessRunning(g_followExe);
+        g_followStartTick = GetTickCount();
+        if (!fromIpc && g_mode != RunMode::Daemon) g_mode = RunMode::FollowExe;
+        // Launching a game: close heavy editor panel if open and show ultra-light HUD cleanly
+        if (g_panel.IsOpen()) g_panel.CloseAndRelease();
+        g_userPinnedHud = true;
+        SetHudVisible(g_st.peekKeyMode == 0);
         return;
     }
-    if (hasShow || !isIpc) {
-        // Default launch without --oneshot enters lightweight Daemon tray mode (like WindSend)
-        if (!hasOneshot && g_app.runMode == RunMode::Standalone) {
-            g_app.runMode = RunMode::Daemon;
-            EnsureTrayIcon(true);
-        }
-        if (hasWatch && !hasShow) { g_app.render.browseMode = false; HideOverlay(); return; }
-        g_app.render.browseMode = true;
-        g_app.render.scrollY = 0;
-        ShowOverlay(true);
+
+    if (reqToggle || (fromIpc && args.empty())) {
+        ToggleMainPanel();
+        return;
     }
+
+    if (reqTray) {
+        g_mode = RunMode::Daemon;
+        EnsureTrayIcon();
+        return;
+    }
+
+    if (!reqSheet.empty()) {
+        g_userPinnedHud = true;
+        SetHudVisible(true);
+        return;
+    }
+
+    // Default launch (e.g. clicking Desktop Keyveil.lnk): Tray Daemon + Open sleek Main Panel
+    g_mode = RunMode::Daemon;
+    EnsureTrayIcon();
+    OpenMainPanel();
 }
 
-static void CheckHotReload() {
-    if (g_app.sheets.empty() || g_app.render.selectedIdx < 0 || g_app.render.selectedIdx >= (int)g_app.sheets.size()) return;
-    auto& sh = g_app.sheets[g_app.render.selectedIdx];
-    FILETIME cur = keyveil::GetFileMTime(sh.path);
-    if (cur.dwLowDateTime != sh.lastWriteTime.dwLowDateTime || cur.dwHighDateTime != sh.lastWriteTime.dwHighDateTime) {
-        sh = keyveil::ParseMarkdownFile(sh.path);
-        g_app.render.pageIdx = (std::min)(g_app.render.pageIdx, (std::max)(0, (int)sh.pages.size() - 1));
-        if (g_app.visible) ShowOverlay(g_app.render.browseMode);
+// =========================================================================
+// Periodic Tick: Hot-reload, Auto-switch, Follow-exe, Hold-to-Peek
+// =========================================================================
+static bool IsPeekKeyDown() {
+    switch (g_st.peekKeyMode) {
+        case 1: return (GetAsyncKeyState(VK_OEM_3) & 0x8000) != 0;
+        case 2: return (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
+        case 3: return (GetAsyncKeyState(VK_CAPITAL) & 0x8000) != 0;
+        default: return false;
     }
 }
 
 static void HandleTick() {
-    ULONGLONG now = GetTickCount64();
-    if (now - g_app.lastMtimeCheck > 600) {
-        g_app.lastMtimeCheck = now;
-        CheckHotReload();
-    }
+    static DWORD lastSlow = 0;
+    DWORD now = GetTickCount();
 
-    // 1. Track game lifecycle & determine whether an active target game is in foreground
-    bool targetActive = false;
-    if (g_app.runMode == RunMode::FollowExe) {
-        bool running = IsProcessRunning(g_app.followExe);
-        if (running) g_app.followSeen = true;
-        if (g_app.followSeen && !running) { PostQuitMessage(0); return; }
-        if (!g_app.followSeen && now - g_app.startTick > 25000) { PostQuitMessage(0); return; }
-        targetActive = running && (GetForegroundExeName() == g_app.followExe);
-    } else if (g_app.render.watchAuto) {
-        if (now - g_app.lastDirScanTick > 5000) {
-            g_app.lastDirScanTick = now;
-            LoadAllSheets(true);
-        }
-        std::wstring fg = GetForegroundExeName();
-        int matchIdx = -1;
-        if (!fg.empty()) {
-            for (int i = 0; i < (int)g_app.sheets.size(); ++i) {
-                for (const auto& p : g_app.sheets[i].processes) {
-                    if (p == fg) { matchIdx = i; break; }
-                }
-                if (matchIdx >= 0) break;
-            }
-        }
-        if (matchIdx >= 0) {
-            if (g_app.render.selectedIdx != matchIdx) {
-                g_app.render.selectedIdx = matchIdx;
-                g_app.render.pageIdx = 0;
-                if (g_app.visible && !g_app.render.browseMode) ShowOverlay(false);
-            }
-            targetActive = true;
-        }
-        g_app.lastAutoExe = (matchIdx >= 0) ? fg : L"";
-    } else {
-        targetActive = true;
-    }
-
-    if (g_app.render.browseMode) return;
-
-    // 2. Determine visibility (Peek Hold vs Normal Toggle)
-    bool wantShow = false;
-    if (g_app.render.unlockedMove) {
-        wantShow = true;
-    } else if (g_app.render.peekKeyMode != 0) {
-        int vk = (g_app.render.peekKeyMode == 1) ? VK_OEM_3 : ((g_app.render.peekKeyMode == 2) ? VK_LMENU : VK_CAPITAL);
-        bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+    // 1. Hold-to-Peek (70ms responsive poll)
+    if (g_st.peekKeyMode > 0 && !g_panel.IsOpen()) {
+        bool down = IsPeekKeyDown();
         if (down) {
-            if (g_app.peekPressTick == 0) g_app.peekPressTick = now;
-            ULONGLONG holdDelay = (g_app.render.peekKeyMode == 2) ? 160ULL : 0ULL; // anti-Alt+Tab flash
-            if (targetActive && (now - g_app.peekPressTick >= holdDelay)) {
-                g_app.peekActive = true;
-                wantShow = true;
+            if (g_peekDownTick == 0) g_peekDownTick = now;
+            DWORD delay = (g_st.peekKeyMode == 2) ? 160 : 0; // LAlt anti-AltTab debounce
+            if (!g_peekActive && (now - g_peekDownTick) >= delay) {
+                g_peekActive = true;
+                SetHudVisible(true);
             }
         } else {
-            g_app.peekPressTick = 0;
-            g_app.peekActive = false;
+            g_peekDownTick = 0;
+            if (g_peekActive) {
+                g_peekActive = false;
+                SetHudVisible(false);
+            }
         }
-    } else {
-        wantShow = targetActive && !g_app.userHiddenFocus;
+    } else if (g_peekActive) {
+        g_peekActive = false;
+        g_peekDownTick = 0;
     }
 
-    if (wantShow) {
-        if (!g_app.visible) ShowOverlay(false);
-        else SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    } else {
-        if (g_app.visible) HideOverlay();
+    if (now - lastSlow < 700) return;
+    lastSlow = now;
+
+    // 2. External .md file hot-reload check
+    if (!g_sheets.empty() && g_st.selectedIdx < (int)g_sheets.size()) {
+        const auto& sh = g_sheets[g_st.selectedIdx];
+        FILETIME ft = GetFileMTime(sh.path);
+        if (CompareFileTime(&ft, &sh.lastWriteTime) != 0) {
+            ReloadSheets(sh.id);
+            PushStateToPanel();
+            if (g_hudVisible) RenderHud();
+        }
     }
-}
 
-static void SnapToCorner(int corner) {
-    if (g_app.render.browseMode || g_app.sheets.empty()) return;
-    int W = 0, H = 0;
-    keyveil::ComputeWindowSize(g_app.sheets, g_app.render, W, H);
-    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
-    auto& pref = g_app.render.posPrefs[g_app.sheets[g_app.render.selectedIdx].id];
-    pref.hasCustomPos = true;
-    if (corner == 0) { pref.x = 18; pref.y = 18; }
-    else if (corner == 1) { pref.x = sw - W - 18; pref.y = 18; }
-    else if (corner == 2) { pref.x = sw - W - 18; pref.y = sh - H - 18; }
-    else { pref.x = 18; pref.y = sh - H - 18; }
-    SaveStateIni();
-    if (g_app.visible) ShowOverlay(false);
-}
-
-static void ShowTrayMenu() {
-    HMENU m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING, 5001, L"打开 Keyveil 编辑器与总览 (Alt+/)");
-    AppendMenuW(m, MF_STRING | (g_app.render.watchAuto ? MF_CHECKED : 0), 5002, L"自动切换前台游戏");
-    AppendMenuW(m, MF_STRING | (g_app.render.usedKeysOnly ? MF_CHECKED : 0), 5006, L"只显示已绑定键位 (精简模式)");
-    const wchar_t* trayPeek = (g_app.render.peekKeyMode == 1) ? L"按住偷看：按住 ~" : (g_app.render.peekKeyMode == 2 ? L"按住偷看：按住 Alt" : (g_app.render.peekKeyMode == 3 ? L"按住偷看：按住 Caps" : L"按住偷看：关闭 (常显)"));
-    AppendMenuW(m, MF_STRING | (g_app.render.peekKeyMode != 0 ? MF_CHECKED : 0), 5003, trayPeek);
-    AppendMenuW(m, MF_STRING | (g_app.render.unlockedMove ? MF_CHECKED : 0), 5004, L"解锁拖动摆位 / 透明度 (F8)");
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(m, MF_STRING, 5005, L"退出 Keyveil");
-
-    POINT pt; GetCursorPos(&pt);
-    SetForegroundWindow(g_app.hwnd);
-    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, g_app.hwnd, nullptr);
-    DestroyMenu(m);
-
-    if (cmd == 5001) { g_app.render.browseMode = true; ShowOverlay(true); }
-    else if (cmd == 5002) {
-        g_app.render.watchAuto = !g_app.render.watchAuto;
-        if (g_app.render.watchAuto) g_app.runMode = RunMode::Daemon;
-        SaveStateIni();
-    } else if (cmd == 5006) {
-        g_app.render.usedKeysOnly = !g_app.render.usedKeysOnly;
-        SaveStateIni();
-        if (g_app.visible) ShowOverlay(g_app.render.browseMode);
-    } else if (cmd == 5003) {
-        g_app.render.peekKeyMode = (g_app.render.peekKeyMode + 1) % 4;
-        if (g_app.render.peekKeyMode != 0 && g_app.visible && !g_app.render.browseMode) HideOverlay();
-        SaveStateIni();
-    } else if (cmd == 5004) {
-        g_app.render.unlockedMove = !g_app.render.unlockedMove;
-        if (!g_app.render.browseMode) ShowOverlay(false);
-    } else if (cmd == 5005) {
-        PostQuitMessage(0);
+    // 3. Follow game lifecycle
+    if (!g_followExe.empty()) {
+        bool running = IsProcessRunning(g_followExe);
+        if (running) {
+            g_followSeen = true;
+        } else if (g_followSeen || (now - g_followStartTick > 45000)) {
+            g_followExe.clear();
+            g_followSeen = false;
+            g_userPinnedHud = false;
+            SetHudVisible(false);
+            if (g_mode == RunMode::FollowExe) {
+                RemoveTrayIcon();
+                PostQuitMessage(0);
+                return;
+            }
+        }
     }
-}
 
-static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-    case WM_COPYDATA: {
-        auto* cds = (COPYDATASTRUCT*)lp;
-        if (cds && cds->dwData == kIpcCmdMagic && cds->lpData) {
-            std::wstring cmd((const wchar_t*)cds->lpData, cds->cbData / sizeof(wchar_t));
-            int nArgs = 0;
-            LPWSTR* argv = CommandLineToArgvW(cmd.c_str(), &nArgs);
-            if (argv) { ProcessArgs(nArgs, argv, true); LocalFree(argv); }
-        }
-        return TRUE;
-    }
-    case WM_TRAYICON:
-        if (lp == WM_RBUTTONUP) ShowTrayMenu();
-        else if (lp == WM_LBUTTONUP) {
-            if (g_app.visible && g_app.render.browseMode) HideOverlay();
-            else { LoadAllSheets(true); g_app.render.browseMode = true; g_app.render.scrollY = 0; ShowOverlay(true); }
-        }
-        return 0;
-    case WM_HOTKEY:
-        if (wp == kHotKeyToggleBrowse) {
-            if (g_app.visible && g_app.render.browseMode) {
-                if (g_app.runMode == RunMode::FollowExe || g_app.render.watchAuto) {
-                    g_app.render.browseMode = false;
-                    HandleTick();
-                } else HideOverlay();
-            } else {
-                LoadAllSheets(true);
-                g_app.render.browseMode = true;
-                g_app.render.scrollY = 0;
-                ShowOverlay(true);
-            }
-        } else if (wp == kHotKeyToggleFocus) {
-            if (!g_app.render.browseMode) {
-                g_app.userHiddenFocus = !g_app.userHiddenFocus;
-                if (g_app.userHiddenFocus) HideOverlay();
-                else if (g_app.runMode == RunMode::FollowExe || g_app.render.watchAuto) HandleTick();
-                else ShowOverlay(false);
-            }
-        } else if (wp == kHotKeyCycleView) {
-            if (!g_app.sheets.empty() && g_app.render.selectedIdx < (int)g_app.sheets.size() &&
-                g_app.sheets[g_app.render.selectedIdx].pages.size() > 1) {
-                auto& sh = g_app.sheets[g_app.render.selectedIdx];
-                g_app.render.pageIdx = (g_app.render.pageIdx + 1) % (int)sh.pages.size();
-            } else {
-                g_app.render.viewFilter = (keyveil::ViewFilter)(((int)g_app.render.viewFilter + 1) % 3);
-            }
-            g_app.render.scrollY = 0;
-            if (g_app.visible) ShowOverlay(g_app.render.browseMode);
-        } else if (wp == kHotKeyUnlockMove) {
-            if (!g_app.render.browseMode && g_app.visible) {
-                g_app.render.unlockedMove = !g_app.render.unlockedMove;
-                ShowOverlay(false);
-            }
-        } else if (wp == kHotKeyCornerUL) SnapToCorner(0);
-        else if (wp == kHotKeyCornerUR) SnapToCorner(1);
-        else if (wp == kHotKeyCornerDR) SnapToCorner(2);
-        else if (wp == kHotKeyCornerDL) SnapToCorner(3);
-        return 0;
-    case WM_TIMER:
-        if (wp == kTimerWatch) HandleTick();
-        return 0;
-    case WM_KEYDOWN:
-        if (g_app.render.browseMode) {
-            if (wp == VK_ESCAPE) { DismissBrowse(); return 0; }
-            if (wp == VK_DOWN && !g_app.sheets.empty()) {
-                g_app.render.selectedIdx = (g_app.render.selectedIdx + 1) % (int)g_app.sheets.size();
-                g_app.render.pageIdx = 0; g_app.render.scrollY = 0;
-                ShowOverlay(true); return 0;
-            }
-            if (wp == VK_UP && !g_app.sheets.empty()) {
-                g_app.render.selectedIdx = (g_app.render.selectedIdx - 1 + (int)g_app.sheets.size()) % (int)g_app.sheets.size();
-                g_app.render.pageIdx = 0; g_app.render.scrollY = 0;
-                ShowOverlay(true); return 0;
-            }
-        }
-        return 0;
-    case WM_MOUSEWHEEL:
-        if (g_app.render.browseMode) {
-            int delta = GET_WHEEL_DELTA_WPARAM(wp);
-            g_app.render.scrollY -= (delta / 120) * 42;
-            keyveil::RenderWindow(hwnd, g_app.sheets, g_app.render);
-        } else if (g_app.render.unlockedMove && !g_app.sheets.empty()) {
-            int delta = GET_WHEEL_DELTA_WPARAM(wp);
-            auto& pref = g_app.render.posPrefs[g_app.sheets[g_app.render.selectedIdx].id];
-            int na = (int)pref.alpha + (delta / 120) * 14;
-            pref.alpha = (BYTE)(std::max)(110, (std::min)(255, na));
-            SaveStateIni();
-            keyveil::RenderWindow(hwnd, g_app.sheets, g_app.render);
-        }
-        return 0;
-    case WM_LBUTTONDOWN:
-        if (!g_app.render.browseMode && g_app.render.unlockedMove) {
-            RECT r; GetWindowRect(hwnd, &r);
-            POINT pt; GetCursorPos(&pt);
-            g_app.dragging = true;
-            g_app.dragOffset = { pt.x - r.left, pt.y - r.top };
-            SetCapture(hwnd);
-            return 0;
-        }
-        if (g_app.render.browseMode) {
-            float mx = (float)(short)LOWORD(lp), my = (float)(short)HIWORD(lp);
-            for (const auto& hr : g_app.render.hitRects) {
-                if (!hr.rect.Contains(mx, my)) continue;
-                using HK = keyveil::HitKind;
-                if (hr.kind == HK::SheetItem) {
-                    g_app.render.selectedIdx = hr.index; g_app.render.pageIdx = 0; g_app.render.scrollY = 0;
-                    ShowOverlay(true);
-                } else if (hr.kind == HK::PinFocus) {
-                    g_app.render.browseMode = false; g_app.userHiddenFocus = false;
-                    ShowOverlay(false);
-                } else if (hr.kind == HK::Close) {
-                    DismissBrowse();
-                } else if (hr.kind == HK::ViewFilterBtn) {
-                    g_app.render.viewFilter = (keyveil::ViewFilter)hr.index; g_app.render.scrollY = 0;
-                    ShowOverlay(true);
-                } else if (hr.kind == HK::PageTab) {
-                    g_app.render.pageIdx = hr.index; g_app.render.scrollY = 0;
-                    ShowOverlay(true);
-                } else if (hr.kind == HK::ToggleWatch) {
-                    g_app.render.watchAuto = !g_app.render.watchAuto;
-                    if (g_app.render.watchAuto) {
-                        if (g_app.runMode == RunMode::Standalone) g_app.runMode = RunMode::Daemon;
-                        EnsureTrayIcon(true);
+    // 4. Auto-switch sheet based on foreground window process
+    if (g_st.watchAuto && !g_panel.IsOpen()) {
+        HWND fg = GetForegroundWindow();
+        DWORD pid = 0;
+        if (fg && GetWindowThreadProcessId(fg, &pid) && pid != GetCurrentProcessId()) {
+            std::wstring exe = ToLower(GetProcessExeName(pid));
+            if (!exe.empty()) {
+                int matched = -1;
+                for (size_t i = 0; i < g_sheets.size(); ++i) {
+                    for (const auto& p : g_sheets[i].processes) {
+                        if (ToLower(p) == exe) { matched = (int)i; break; }
                     }
-                    SaveStateIni();
-                    ShowOverlay(true);
-                } else if (hr.kind == HK::ToggleUsedOnly) {
-                    g_app.render.usedKeysOnly = !g_app.render.usedKeysOnly;
-                    SaveStateIni();
-                    ShowOverlay(true);
-                } else if (hr.kind == HK::TogglePeek) {
-                    g_app.render.peekKeyMode = (g_app.render.peekKeyMode + 1) % 4;
-                    SaveStateIni();
-                    ShowOverlay(true);
-                } else if (hr.kind == HK::NewSheet) {
-                    std::wstring newTitle, newProcs;
-                    if (keyveil::ShowProcessOrNewDialog(hwnd, true, L"", L"", newTitle, newProcs)) {
-                        std::wstring slug = MakeSafeSlug(newTitle);
-                        std::wstring path = g_app.sheetDir + L"\\" + slug + L".md";
-                        keyveil::Sheet ns;
-                        ns.id = slug; ns.path = path; ns.title = newTitle;
-                        std::wstringstream pss(newProcs); std::wstring pr;
-                        while (std::getline(pss, pr, L',')) {
-                            pr = keyveil::ToLower(keyveil::Trim(pr));
-                            if (!pr.empty()) ns.processes.push_back(pr);
-                        }
-                        ns.pages.push_back({L"默认", {}, {}});
-                        fs::create_directories(g_app.sheetDir);
-                        keyveil::SaveSheetToMarkdown(ns);
-                        LoadAllSheets(false);
-                        int ni = FindSheetIndex(slug);
-                        if (ni >= 0) g_app.render.selectedIdx = ni;
-                        g_app.render.pageIdx = 0;
-                        ShowOverlay(true);
-                    }
-                } else if (hr.kind == HK::BindProcess && !g_app.sheets.empty()) {
-                    auto& sh = g_app.sheets[g_app.render.selectedIdx];
-                    std::wstring curP;
-                    for (size_t i = 0; i < sh.processes.size(); ++i) {
-                        if (i > 0) curP += L", ";
-                        curP += sh.processes[i];
-                    }
-                    std::wstring outTitle, outProcs;
-                    if (keyveil::ShowProcessOrNewDialog(hwnd, false, sh.title, curP, outTitle, outProcs)) {
-                        if (!outTitle.empty()) sh.title = outTitle;
-                        sh.processes.clear();
-                        std::wstringstream pss(outProcs); std::wstring pr;
-                        while (std::getline(pss, pr, L',')) {
-                            pr = keyveil::ToLower(keyveil::Trim(pr));
-                            if (!pr.empty()) sh.processes.push_back(pr);
-                        }
-                        keyveil::SaveSheetToMarkdown(sh);
-                        ShowOverlay(true);
-                    }
-                } else if (hr.kind == HK::AddPage && !g_app.sheets.empty()) {
-                    std::wstring pname;
-                    if (keyveil::ShowPromptTextDialog(hwnd, L"新增场景分页", L"输入新场景名称（例如：载具驾驶、Boss战）：", L"", pname)) {
-                        auto& sh = g_app.sheets[g_app.render.selectedIdx];
-                        sh.pages.push_back({pname, {}, {}});
-                        g_app.render.pageIdx = (int)sh.pages.size() - 1;
-                        keyveil::SaveSheetToMarkdown(sh);
-                        ShowOverlay(true);
-                    }
-                } else if (hr.kind == HK::AddMove && !g_app.sheets.empty()) {
-                    std::wstring mdLine;
-                    if (keyveil::ShowAddMoveDialog(hwnd, mdLine)) {
-                        auto& sh = g_app.sheets[g_app.render.selectedIdx];
-                        auto& pg = sh.pages[(std::max)(0, (std::min)(g_app.render.pageIdx, (int)sh.pages.size() - 1))];
-                        if (pg.blocks.empty()) {
-                            pg.blocks.push_back({keyveil::BlockKind::H2, false, L"## 出招与说明", {keyveil::ParseInline(L"出招与说明")}});
-                        }
-                        pg.blocks.push_back({keyveil::BlockKind::ListItem, false, mdLine, {keyveil::ParseInline(mdLine.substr(2))}});
-                        keyveil::SaveSheetToMarkdown(sh);
-                        ShowOverlay(true);
-                    }
-                } else if (hr.kind == HK::KeyBind && !g_app.sheets.empty()) {
-                    auto& sh = g_app.sheets[g_app.render.selectedIdx];
-                    auto& pg = sh.pages[(std::max)(0, (std::min)(g_app.render.pageIdx, (int)sh.pages.size() - 1))];
-                    std::wstring curDesc = pg.keymap.count(hr.keyId) ? pg.keymap[hr.keyId] : L"";
-                    std::wstring newDesc;
-                    if (keyveil::ShowKeyEditDialog(hwnd, keyveil::KeyIdToDisplayName(hr.keyId), curDesc, newDesc)) {
-                        if (newDesc.empty()) pg.keymap.erase(hr.keyId);
-                        else pg.keymap[hr.keyId] = newDesc;
-                        keyveil::SaveSheetToMarkdown(sh);
-                        ShowOverlay(true);
-                    }
+                    if (matched >= 0) break;
                 }
-                break;
+                if (matched >= 0) {
+                    if (matched != g_st.selectedIdx) {
+                        g_st.selectedIdx = matched;
+                        g_st.pageIdx = 0;
+                        if (g_st.peekKeyMode == 0) SetHudVisible(true);
+                    } else if (!g_hudVisible && g_st.peekKeyMode == 0) {
+                        SetHudVisible(true);
+                    }
+                } else if (!g_userPinnedHud && g_followExe.empty() && g_hudVisible && !g_peekActive) {
+                    SetHudVisible(false);
+                }
             }
         }
-        return 0;
-    case WM_MOUSEMOVE:
-        if (g_app.dragging && !g_app.sheets.empty()) {
-            POINT pt; GetCursorPos(&pt);
-            int nx = pt.x - g_app.dragOffset.x;
-            int ny = pt.y - g_app.dragOffset.y;
-            SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-            auto& pref = g_app.render.posPrefs[g_app.sheets[g_app.render.selectedIdx].id];
-            pref.hasCustomPos = true;
-            pref.x = nx; pref.y = ny;
+    }
+}
+
+// =========================================================================
+// Tray Menu & HUD Window Procedure
+// =========================================================================
+static void ShowTrayMenu() {
+    HMENU hMenu = CreatePopupMenu();
+    AppendMenuW(hMenu, MF_STRING, ID_TRAY_OPEN, g_panel.IsOpen() ? L"收起主面板 (Alt+/)" : L"打开 Keyveil 主面板 (Alt+/)");
+    AppendMenuW(hMenu, MF_STRING | (g_hudVisible ? MF_CHECKED : 0), ID_TRAY_HUD, L"显示游戏角落浮层");
+    AppendMenuW(hMenu, MF_STRING, ID_TRAY_STYLE, g_st.hudStyle == 0 ? L"切换浮层：浮空键帽 (F10)" : L"切换浮层：极简速查条 (F10)");
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hMenu, MF_STRING | (g_st.watchAuto ? MF_CHECKED : 0), ID_TRAY_WATCH, L"自动识别游戏切键位");
+    AppendMenuW(hMenu, MF_STRING | (g_st.unlockedMove ? MF_CHECKED : 0), ID_TRAY_UNLOCK, L"解锁拖拽浮层 (F8)");
+    AppendMenuW(hMenu, MF_STRING, ID_TRAY_FOLDER, L"打开键位配置目录");
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hMenu, MF_STRING, ID_TRAY_QUIT, L"退出 Keyveil");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    SetForegroundWindow(g_hudHwnd);
+    TrackPopupMenu(hMenu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, g_hudHwnd, nullptr);
+    DestroyMenu(hMenu);
+}
+
+static LRESULT CALLBACK HudWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_COPYDATA: {
+            auto* cds = reinterpret_cast<COPYDATASTRUCT*>(lp);
+            if (cds && cds->dwData == kCopyDataMagic) {
+                std::wstring payload(reinterpret_cast<const wchar_t*>(cds->lpData), cds->cbData / sizeof(wchar_t));
+                std::vector<std::wstring> args;
+                std::wstringstream ss(payload);
+                std::wstring tok;
+                while (std::getline(ss, tok, L'\n')) {
+                    if (!tok.empty()) args.push_back(tok);
+                }
+                ProcessArgs(args, true);
+                return TRUE;
+            }
+            break;
         }
-        return 0;
-    case WM_LBUTTONUP:
-        if (g_app.dragging) {
-            g_app.dragging = false;
-            ReleaseCapture();
-            SaveStateIni();
-        }
-        return 0;
-    case WM_DESTROY:
-        EnsureTrayIcon(false);
-        UnregisterHotKey(hwnd, kHotKeyToggleBrowse);
-        UnregisterHotKey(hwnd, kHotKeyToggleFocus);
-        UnregisterHotKey(hwnd, kHotKeyCycleView);
-        UnregisterHotKey(hwnd, kHotKeyUnlockMove);
-        UnregisterHotKey(hwnd, kHotKeyCornerUL);
-        UnregisterHotKey(hwnd, kHotKeyCornerUR);
-        UnregisterHotKey(hwnd, kHotKeyCornerDR);
-        UnregisterHotKey(hwnd, kHotKeyCornerDL);
-        KillTimer(hwnd, kTimerWatch);
-        PostQuitMessage(0);
-        return 0;
+        case WM_TRAYICON:
+            if (lp == WM_LBUTTONUP) ToggleMainPanel();
+            else if (lp == WM_RBUTTONUP) ShowTrayMenu();
+            return 0;
+
+        case WM_COMMAND:
+            switch (LOWORD(wp)) {
+                case ID_TRAY_OPEN: ToggleMainPanel(); break;
+                case ID_TRAY_HUD:
+                    g_userPinnedHud = !g_hudVisible;
+                    SetHudVisible(!g_hudVisible);
+                    break;
+                case ID_TRAY_STYLE:
+                    g_st.hudStyle = (g_st.hudStyle == 0) ? 1 : 0;
+                    SaveStateIni();
+                    PushStateToPanel();
+                    if (g_hudVisible) RenderHud();
+                    break;
+                case ID_TRAY_WATCH:
+                    g_st.watchAuto = !g_st.watchAuto;
+                    SaveStateIni();
+                    PushStateToPanel();
+                    break;
+                case ID_TRAY_UNLOCK:
+                    g_st.unlockedMove = !g_st.unlockedMove;
+                    PushStateToPanel();
+                    if (g_hudVisible) RenderHud();
+                    break;
+                case ID_TRAY_FOLDER:
+                    ShellExecuteW(nullptr, L"open", g_sheetsDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                    break;
+                case ID_TRAY_QUIT:
+                    g_panel.CloseAndRelease();
+                    RemoveTrayIcon();
+                    PostQuitMessage(0);
+                    break;
+            }
+            return 0;
+
+        case WM_HOTKEY:
+            if (wp == HK_TOGGLE_PANEL) {
+                ToggleMainPanel();
+            } else if (wp == HK_UNLOCK_MOVE) {
+                g_st.unlockedMove = !g_st.unlockedMove;
+                PushStateToPanel();
+                if (g_hudVisible) RenderHud();
+            } else if (wp == HK_NEXT_PAGE && !g_sheets.empty()) {
+                auto& pages = g_sheets[g_st.selectedIdx].pages;
+                if (pages.size() > 1) {
+                    g_st.pageIdx = (g_st.pageIdx + 1) % (int)pages.size();
+                    PushStateToPanel();
+                    if (g_hudVisible) RenderHud();
+                }
+            } else if (wp == HK_TOGGLE_STYLE) {
+                g_st.hudStyle = (g_st.hudStyle == 0) ? 1 : 0;
+                SaveStateIni();
+                PushStateToPanel();
+                if (g_hudVisible) RenderHud();
+            }
+            return 0;
+
+        case WM_LBUTTONDOWN:
+            if (g_st.unlockedMove) {
+                g_draggingHud = true;
+                SetCapture(hwnd);
+                POINT pt{}; GetCursorPos(&pt);
+                RECT rc{}; GetWindowRect(hwnd, &rc);
+                g_dragOffset = { pt.x - rc.left, pt.y - rc.top };
+                return 0;
+            }
+            break;
+
+        case WM_MOUSEMOVE:
+            if (g_draggingHud && !g_sheets.empty()) {
+                POINT pt{}; GetCursorPos(&pt);
+                int nx = pt.x - g_dragOffset.x;
+                int ny = pt.y - g_dragOffset.y;
+                auto& pref = g_st.posPrefs[g_sheets[g_st.selectedIdx].id];
+                pref.customPos = true;
+                pref.x = nx;
+                pref.y = ny;
+                SetWindowPos(hwnd, HWND_TOPMOST, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                return 0;
+            }
+            break;
+
+        case WM_LBUTTONUP:
+            if (g_draggingHud) {
+                g_draggingHud = false;
+                ReleaseCapture();
+                SaveStateIni();
+                return 0;
+            }
+            break;
+
+        case WM_MOUSEWHEEL:
+            if (g_st.unlockedMove && !g_sheets.empty()) {
+                int delta = GET_WHEEL_DELTA_WPARAM(wp);
+                auto& pref = g_st.posPrefs[g_sheets[g_st.selectedIdx].id];
+                pref.opacity = (std::max)(80, (std::min)(255, pref.opacity + (delta > 0 ? 15 : -15)));
+                SaveStateIni();
+                RenderHud();
+                return 0;
+            }
+            break;
+
+        case WM_TIMER:
+            if (wp == kTimerTick) HandleTick();
+            return 0;
+
+        case WM_DESTROY:
+            KillTimer(hwnd, kTimerTick);
+            RemoveTrayIcon();
+            return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    OleInitialize(nullptr);
+    g_hInst = hInst;
+
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::wstring> args;
+    for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+    if (argv) LocalFree(argv);
+
+    // Single-instance handoff
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, kMutexName);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing = FindWindowW(kWndClass, nullptr);
+        HWND existing = FindWindowW(kHudClass, nullptr);
         if (existing) {
-            const wchar_t* rawCmd = GetCommandLineW();
+            std::wstring payload;
+            for (const auto& a : args) payload += a + L"\n";
             COPYDATASTRUCT cds{};
-            cds.dwData = kIpcCmdMagic;
-            cds.cbData = (DWORD)((wcslen(rawCmd) + 1) * sizeof(wchar_t));
-            cds.lpData = (PVOID)rawCmd;
-            SendMessageTimeoutW(existing, WM_COPYDATA, 0, (LPARAM)&cds, SMTO_ABORTIFHUNG, 1500, nullptr);
+            cds.dwData = kCopyDataMagic;
+            cds.cbData = (DWORD)(payload.size() * sizeof(wchar_t));
+            cds.lpData = payload.empty() ? nullptr : (PVOID)payload.data();
+            SendMessageW(existing, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds));
         }
         if (hMutex) CloseHandle(hMutex);
+        OleUninitialize();
         return 0;
     }
 
-    HMODULE hUser = GetModuleHandleW(L"user32.dll");
-    if (hUser) {
-        typedef BOOL(WINAPI* FnDpi)(HANDLE);
-        auto fn = (FnDpi)GetProcAddress(hUser, "SetProcessDpiAwarenessContext");
-        if (fn) fn((HANDLE)(INT_PTR)-4);
-    }
-
-    wchar_t exePath[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    wchar_t* sl = wcsrchr(exePath, L'\\');
-    if (sl) *sl = 0;
-    g_app.exeDir = exePath;
-    g_app.sheetDir = ResolveSheetDir(g_app.exeDir);
-    g_app.statePath = GetConfigRoot() + L"\\keyveil.state.ini";
-
-    Gdiplus::GdiplusStartupInput gsi;
-    ULONG_PTR gdipToken = 0;
-    Gdiplus::GdiplusStartup(&gdipToken, &gsi, nullptr);
-
+    g_sheetsDir = GetSheetsDir();
+    g_stateIni = GetConfigDir() + L"\\keyveil.state.ini";
     LoadStateIni();
+    ReloadSheets();
 
     WNDCLASSEXW wc{ sizeof(wc) };
-    wc.lpfnWndProc = WndProc;
+    wc.lpfnWndProc = HudWndProc;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = kWndClass;
+    wc.lpszClassName = kHudClass;
     RegisterClassExW(&wc);
 
-    g_app.hwnd = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW,
-        kWndClass, L"Keyveil", WS_POPUP,
-        0, 0, 1040, 680, nullptr, nullptr, hInst, nullptr
-    );
+    g_hudHwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+        kHudClass, L"Keyveil HUD",
+        WS_POPUP,
+        0, 0, 10, 10,
+        nullptr, nullptr, hInst, nullptr);
 
-    RegisterHotKey(g_app.hwnd, kHotKeyToggleBrowse, MOD_ALT, VK_OEM_2);
-    RegisterHotKey(g_app.hwnd, kHotKeyToggleFocus,  0, VK_F9);
-    RegisterHotKey(g_app.hwnd, kHotKeyCycleView,    0, VK_F10);
-    RegisterHotKey(g_app.hwnd, kHotKeyUnlockMove,   0, VK_F8);
-    RegisterHotKey(g_app.hwnd, kHotKeyCornerUL, MOD_ALT, VK_LEFT);
-    RegisterHotKey(g_app.hwnd, kHotKeyCornerUR, MOD_ALT, VK_UP);
-    RegisterHotKey(g_app.hwnd, kHotKeyCornerDR, MOD_ALT, VK_RIGHT);
-    RegisterHotKey(g_app.hwnd, kHotKeyCornerDL, MOD_ALT, VK_DOWN);
-    SetTimer(g_app.hwnd, kTimerWatch, 70, nullptr);
+    RegisterHotKey(g_hudHwnd, HK_TOGGLE_PANEL, MOD_ALT, VK_OEM_2); // Alt+/
+    RegisterHotKey(g_hudHwnd, HK_UNLOCK_MOVE,  0, VK_F8);
+    RegisterHotKey(g_hudHwnd, HK_NEXT_PAGE,    0, VK_F9);
+    RegisterHotKey(g_hudHwnd, HK_TOGGLE_STYLE, 0, VK_F10);
+    SetTimer(g_hudHwnd, kTimerTick, 70, nullptr);
 
-    int nArgs = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &nArgs);
-    if (argv) { ProcessArgs(nArgs, argv, false); LocalFree(argv); }
+    ProcessArgs(args, false);
 
-    MSG msg;
-    while (GetMessageW(&msg, nullptr, 0, 0)) {
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
-    Gdiplus::GdiplusShutdown(gdipToken);
-    if (g_app.trayIcon) DestroyIcon(g_app.trayIcon);
+    g_panel.CloseAndRelease();
+    g_hudRenderer.Release();
+    UnregisterHotKey(g_hudHwnd, HK_TOGGLE_PANEL);
+    UnregisterHotKey(g_hudHwnd, HK_UNLOCK_MOVE);
+    UnregisterHotKey(g_hudHwnd, HK_NEXT_PAGE);
+    UnregisterHotKey(g_hudHwnd, HK_TOGGLE_STYLE);
     if (hMutex) CloseHandle(hMutex);
+    OleUninitialize();
     return 0;
 }
