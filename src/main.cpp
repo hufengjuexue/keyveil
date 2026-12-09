@@ -65,6 +65,7 @@ struct AppCtx {
     bool dragging = false;
     POINT dragOffset{};
     bool peekActive = false;
+    ULONGLONG peekPressTick = 0;
 };
 
 static AppCtx g_app;
@@ -117,7 +118,8 @@ static void LoadStateIni() {
         std::wstring k = keyveil::Trim(ln.substr(0, eq));
         std::wstring v = keyveil::Trim(ln.substr(eq + 1));
         if (k == L"watch_auto") g_app.render.watchAuto = (v == L"1");
-        else if (k == L"peek_mode") g_app.render.peekMode = (v == L"1");
+        else if (k == L"used_only") g_app.render.usedKeysOnly = (v == L"1");
+        else if (k == L"peek_key_mode") { try { g_app.render.peekKeyMode = (std::max)(0, (std::min)(3, std::stoi(v))); } catch (...) {} }
         else if (k.rfind(L"pos.", 0) == 0) {
             std::wstring id = k.substr(4);
             int x = 0, y = 0, a = 240, has = 0;
@@ -136,7 +138,8 @@ static void SaveStateIni() {
     fs::create_directories(fs::path(g_app.statePath).parent_path());
     std::wstringstream ss;
     ss << L"watch_auto=" << (g_app.render.watchAuto ? 1 : 0) << L"\n";
-    ss << L"peek_mode=" << (g_app.render.peekMode ? 1 : 0) << L"\n";
+    ss << L"used_only=" << (g_app.render.usedKeysOnly ? 1 : 0) << L"\n";
+    ss << L"peek_key_mode=" << g_app.render.peekKeyMode << L"\n";
     for (const auto& kv : g_app.render.posPrefs) {
         ss << L"pos." << kv.first << L"="
            << (kv.second.hasCustomPos ? 1 : 0) << L","
@@ -324,6 +327,8 @@ static void ProcessArgs(int argc, wchar_t** argv, bool isIpc) {
         else if (a == L"--show") hasShow = true;
         else if (a == L"--quit" || a == L"-q") hasQuit = true;
         else if (a == L"--watch" || a == L"-w") hasWatch = true;
+        else if (a == L"--used-only") g_app.render.usedKeysOnly = true;
+        else if (a == L"--all-keys") g_app.render.usedKeysOnly = false;
         else if ((a == L"--sheet" || a == L"-s" || a == L"-f" || a == L"--file") && i + 1 < argc) sheetArg = argv[++i];
         else if (a == L"--follow" && i + 1 < argc) followArg = argv[++i];
         else if (a == L"--dir" && i + 1 < argc) dirArg = argv[++i];
@@ -409,63 +414,71 @@ static void HandleTick() {
         CheckHotReload();
     }
 
-    // Hold-to-Peek mode (~ key, VK_OEM_3)
-    if (!g_app.render.browseMode && g_app.render.peekMode) {
-        bool down = (GetAsyncKeyState(VK_OEM_3) & 0x8000) != 0;
-        if (down && !g_app.peekActive) {
-            g_app.peekActive = true;
-            g_app.userHiddenFocus = false;
-            ShowOverlay(false);
-        } else if (!down && g_app.peekActive) {
-            g_app.peekActive = false;
-            HideOverlay();
-        }
-        return;
-    }
-
+    // 1. Track game lifecycle & determine whether an active target game is in foreground
+    bool targetActive = false;
     if (g_app.runMode == RunMode::FollowExe) {
         bool running = IsProcessRunning(g_app.followExe);
         if (running) g_app.followSeen = true;
         if (g_app.followSeen && !running) { PostQuitMessage(0); return; }
         if (!g_app.followSeen && now - g_app.startTick > 25000) { PostQuitMessage(0); return; }
-        if (!g_app.render.browseMode) {
-            bool fgMatch = running && (GetForegroundExeName() == g_app.followExe);
-            bool shouldShow = fgMatch && !g_app.userHiddenFocus;
-            if (shouldShow && !g_app.visible) ShowOverlay(false);
-            else if (!shouldShow && g_app.visible && !g_app.render.unlockedMove) HideOverlay();
-            else if (shouldShow && g_app.visible) {
-                SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
-        }
-        return;
-    }
-
-    if (g_app.render.watchAuto && !g_app.render.browseMode) {
+        targetActive = running && (GetForegroundExeName() == g_app.followExe);
+    } else if (g_app.render.watchAuto) {
         if (now - g_app.lastDirScanTick > 5000) {
             g_app.lastDirScanTick = now;
             LoadAllSheets(true);
         }
         std::wstring fg = GetForegroundExeName();
-        if (fg.empty()) return;
         int matchIdx = -1;
-        for (int i = 0; i < (int)g_app.sheets.size(); ++i) {
-            for (const auto& p : g_app.sheets[i].processes) {
-                if (p == fg) { matchIdx = i; break; }
+        if (!fg.empty()) {
+            for (int i = 0; i < (int)g_app.sheets.size(); ++i) {
+                for (const auto& p : g_app.sheets[i].processes) {
+                    if (p == fg) { matchIdx = i; break; }
+                }
+                if (matchIdx >= 0) break;
             }
-            if (matchIdx >= 0) break;
         }
-        if (matchIdx >= 0 && !g_app.userHiddenFocus) {
-            if (g_app.render.selectedIdx != matchIdx || !g_app.visible) {
+        if (matchIdx >= 0) {
+            if (g_app.render.selectedIdx != matchIdx) {
                 g_app.render.selectedIdx = matchIdx;
                 g_app.render.pageIdx = 0;
-                ShowOverlay(false);
-            } else {
-                SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if (g_app.visible && !g_app.render.browseMode) ShowOverlay(false);
             }
-        } else if (matchIdx < 0 && g_app.visible && !g_app.lastAutoExe.empty() && !g_app.render.unlockedMove) {
-            HideOverlay();
+            targetActive = true;
         }
         g_app.lastAutoExe = (matchIdx >= 0) ? fg : L"";
+    } else {
+        targetActive = true;
+    }
+
+    if (g_app.render.browseMode) return;
+
+    // 2. Determine visibility (Peek Hold vs Normal Toggle)
+    bool wantShow = false;
+    if (g_app.render.unlockedMove) {
+        wantShow = true;
+    } else if (g_app.render.peekKeyMode != 0) {
+        int vk = (g_app.render.peekKeyMode == 1) ? VK_OEM_3 : ((g_app.render.peekKeyMode == 2) ? VK_LMENU : VK_CAPITAL);
+        bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        if (down) {
+            if (g_app.peekPressTick == 0) g_app.peekPressTick = now;
+            ULONGLONG holdDelay = (g_app.render.peekKeyMode == 2) ? 160ULL : 0ULL; // anti-Alt+Tab flash
+            if (targetActive && (now - g_app.peekPressTick >= holdDelay)) {
+                g_app.peekActive = true;
+                wantShow = true;
+            }
+        } else {
+            g_app.peekPressTick = 0;
+            g_app.peekActive = false;
+        }
+    } else {
+        wantShow = targetActive && !g_app.userHiddenFocus;
+    }
+
+    if (wantShow) {
+        if (!g_app.visible) ShowOverlay(false);
+        else SetWindowPos(g_app.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    } else {
+        if (g_app.visible) HideOverlay();
     }
 }
 
@@ -488,7 +501,9 @@ static void ShowTrayMenu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, 5001, L"打开 Keyveil 编辑器与总览 (Alt+/)");
     AppendMenuW(m, MF_STRING | (g_app.render.watchAuto ? MF_CHECKED : 0), 5002, L"自动切换前台游戏");
-    AppendMenuW(m, MF_STRING | (g_app.render.peekMode ? MF_CHECKED : 0), 5003, L"按住 ~ 偷看模式");
+    AppendMenuW(m, MF_STRING | (g_app.render.usedKeysOnly ? MF_CHECKED : 0), 5006, L"只显示已绑定键位 (精简模式)");
+    const wchar_t* trayPeek = (g_app.render.peekKeyMode == 1) ? L"按住偷看：按住 ~" : (g_app.render.peekKeyMode == 2 ? L"按住偷看：按住 Alt" : (g_app.render.peekKeyMode == 3 ? L"按住偷看：按住 Caps" : L"按住偷看：关闭 (常显)"));
+    AppendMenuW(m, MF_STRING | (g_app.render.peekKeyMode != 0 ? MF_CHECKED : 0), 5003, trayPeek);
     AppendMenuW(m, MF_STRING | (g_app.render.unlockedMove ? MF_CHECKED : 0), 5004, L"解锁拖动摆位 / 透明度 (F8)");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, 5005, L"退出 Keyveil");
@@ -503,9 +518,13 @@ static void ShowTrayMenu() {
         g_app.render.watchAuto = !g_app.render.watchAuto;
         if (g_app.render.watchAuto) g_app.runMode = RunMode::Daemon;
         SaveStateIni();
+    } else if (cmd == 5006) {
+        g_app.render.usedKeysOnly = !g_app.render.usedKeysOnly;
+        SaveStateIni();
+        if (g_app.visible) ShowOverlay(g_app.render.browseMode);
     } else if (cmd == 5003) {
-        g_app.render.peekMode = !g_app.render.peekMode;
-        if (g_app.render.peekMode && g_app.visible && !g_app.render.browseMode) HideOverlay();
+        g_app.render.peekKeyMode = (g_app.render.peekKeyMode + 1) % 4;
+        if (g_app.render.peekKeyMode != 0 && g_app.visible && !g_app.render.browseMode) HideOverlay();
         SaveStateIni();
     } else if (cmd == 5004) {
         g_app.render.unlockedMove = !g_app.render.unlockedMove;
@@ -639,8 +658,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     SaveStateIni();
                     ShowOverlay(true);
+                } else if (hr.kind == HK::ToggleUsedOnly) {
+                    g_app.render.usedKeysOnly = !g_app.render.usedKeysOnly;
+                    SaveStateIni();
+                    ShowOverlay(true);
                 } else if (hr.kind == HK::TogglePeek) {
-                    g_app.render.peekMode = !g_app.render.peekMode;
+                    g_app.render.peekKeyMode = (g_app.render.peekKeyMode + 1) % 4;
                     SaveStateIni();
                     ShowOverlay(true);
                 } else if (hr.kind == HK::NewSheet) {
@@ -813,7 +836,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     RegisterHotKey(g_app.hwnd, kHotKeyCornerUR, MOD_ALT, VK_UP);
     RegisterHotKey(g_app.hwnd, kHotKeyCornerDR, MOD_ALT, VK_RIGHT);
     RegisterHotKey(g_app.hwnd, kHotKeyCornerDL, MOD_ALT, VK_DOWN);
-    SetTimer(g_app.hwnd, kTimerWatch, 180, nullptr);
+    SetTimer(g_app.hwnd, kTimerWatch, 70, nullptr);
 
     int nArgs = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &nArgs);

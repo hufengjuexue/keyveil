@@ -25,7 +25,8 @@ enum class HitKind {
     AddMove = 9,
     ToggleWatch = 10,
     PageTab = 11,
-    TogglePeek = 12
+    TogglePeek = 12,
+    ToggleUsedOnly = 13
 };
 
 struct HitRect {
@@ -46,7 +47,8 @@ struct RenderState {
     bool browseMode = true;
     bool unlockedMove = false;
     bool watchAuto = false;
-    bool peekMode = false;
+    bool usedKeysOnly = false;
+    int peekKeyMode = 0; // 0=off, 1=~ (OEM_3), 2=LAlt, 3=CapsLock
     ViewFilter viewFilter = ViewFilter::All;
     int selectedIdx = 0;
     int pageIdx = 0;
@@ -313,7 +315,7 @@ inline float DrawKeyMouseDiagram(
     Gdiplus::Graphics& g,
     const SheetPage& page,
     float x, float y, float totalW,
-    bool draw, bool interactive,
+    bool draw, bool interactive, bool usedKeysOnly,
     std::vector<HitRect>& hits, float scrollOffset
 ) {
     using namespace Gdiplus;
@@ -323,30 +325,77 @@ inline float DrawKeyMouseDiagram(
     if (km.empty() && !interactive) return 0.0f;
 
     bool hasRightSide = HasAnyKey(km, {L"6",L"7",L"8",L"9",L"0",L"y",L"u",L"i",L"o",L"p",L"[",L"]",L"h",L"j",L"k",L"l",L"n",L"m"});
-    bool hasMouse = interactive || HasAnyKey(km, {L"mouseleft",L"mouseright",L"mousemiddle",L"mouseside1",L"mouseside2"});
-    bool hasFnRow = interactive || HasAnyKey(km, {L"esc",L"f1",L"f2",L"f3",L"f4",L"f5",L"f6"});
+    bool hasMouse = (!usedKeysOnly && interactive) || HasAnyKey(km, {L"mouseleft",L"mouseright",L"mousemiddle",L"mouseside1",L"mouseside2"});
+    bool hasFnRow = (!usedKeysOnly && interactive) || HasAnyKey(km, {L"esc",L"f1",L"f2",L"f3",L"f4",L"f5",L"f6"});
 
     float mouseAreaW = hasMouse ? (std::max)(156.0f, totalW * 0.30f) : 0.0f;
     float gapKbMouse = hasMouse ? 12.0f : 0.0f;
     float kbW = totalW - mouseAreaW - gapKbMouse;
 
-    float maxUnits = hasRightSide ? 13.8f : 6.75f;
-    float keyGap = 3.5f;
-    float unitW = (kbW - keyGap * (hasRightSide ? 13.0f : 6.0f)) / maxUnits;
-    float keyH = (std::min)(40.0f, (std::max)(29.0f, unitW * 0.84f));
-    float fnH = keyH * 0.66f;
+    // Build rows (in usedKeysOnly mode, only keep bound keys and non-empty rows)
+    std::vector<std::vector<KeyCapDef>> allRows;
+    if (hasFnRow) {
+        allRows.push_back({{L"esc",L"Esc",1.0f},{L"f1",L"F1",1.0f},{L"f2",L"F2",1.0f},{L"f3",L"F3",1.0f},{L"f4",L"F4",1.0f},{L"f5",L"F5",1.0f},{L"f6",L"F6",1.0f}});
+    }
+    if (!hasRightSide && !usedKeysOnly) {
+        allRows.push_back({{L"`",L"`",0.75f},{L"1",L"1",1.0f},{L"2",L"2",1.0f},{L"3",L"3",1.0f},{L"4",L"4",1.0f},{L"5",L"5",1.0f}});
+        allRows.push_back({{L"tab",L"Tab",1.25f},{L"q",L"Q",1.0f},{L"w",L"W",1.0f},{L"e",L"E",1.0f},{L"r",L"R",1.0f},{L"t",L"T",1.0f}});
+        allRows.push_back({{L"caps",L"Caps",1.55f},{L"a",L"A",1.0f},{L"s",L"S",1.0f},{L"d",L"D",1.0f},{L"f",L"F",1.0f},{L"g",L"G",1.0f}});
+        allRows.push_back({{L"shift",L"Shift",1.95f},{L"z",L"Z",1.0f},{L"x",L"X",1.0f},{L"c",L"C",1.0f},{L"v",L"V",1.0f}});
+        allRows.push_back({{L"ctrl",L"Ctrl",1.25f},{L"alt",L"Alt",1.25f},{L"space",L"Space",3.8f}});
+    } else {
+        allRows.push_back({{L"`",L"`",0.8f},{L"1",L"1",1.0f},{L"2",L"2",1.0f},{L"3",L"3",1.0f},{L"4",L"4",1.0f},{L"5",L"5",1.0f},{L"6",L"6",1.0f},{L"7",L"7",1.0f},{L"8",L"8",1.0f},{L"9",L"9",1.0f},{L"0",L"0",1.0f}});
+        allRows.push_back({{L"tab",L"Tab",1.2f},{L"q",L"Q",1.0f},{L"w",L"W",1.0f},{L"e",L"E",1.0f},{L"r",L"R",1.0f},{L"t",L"T",1.0f},{L"y",L"Y",1.0f},{L"u",L"U",1.0f},{L"i",L"I",1.0f},{L"o",L"O",1.0f},{L"p",L"P",1.0f},{L"[",L"[",1.0f},{L"]",L"]",1.0f}});
+        allRows.push_back({{L"caps",L"Caps",1.45f},{L"a",L"A",1.0f},{L"s",L"S",1.0f},{L"d",L"D",1.0f},{L"f",L"F",1.0f},{L"g",L"G",1.0f},{L"h",L"H",1.0f},{L"j",L"J",1.0f},{L"k",L"K",1.0f},{L"l",L"L",1.0f}});
+        allRows.push_back({{L"shift",L"Shift",1.8f},{L"z",L"Z",1.0f},{L"x",L"X",1.0f},{L"c",L"C",1.0f},{L"v",L"V",1.0f},{L"b",L"B",1.0f},{L"n",L"N",1.0f},{L"m",L"M",1.0f}});
+        allRows.push_back({{L"ctrl",L"Ctrl",1.2f},{L"alt",L"Alt",1.2f},{L"space",L"Space",4.4f}});
+    }
 
-    float kbHeight = (hasFnRow ? fnH + keyGap : 0.0f) + 5.0f * keyH + 4.0f * keyGap;
-    float mainH = hasKbOrMouse ? ((std::max)(kbHeight, hasMouse ? 196.0f : 0.0f) + 8.0f) : 0.0f;
-    float padH = (hasPad || interactive) ? DrawGamepadDiagram(g, km, x, y + mainH, totalW, draw, interactive, hits, scrollOffset) : 0.0f;
+    std::vector<std::vector<KeyCapDef>> visibleRows;
+    int maxRowKeys = 1;
+    for (const auto& r : allRows) {
+        std::vector<KeyCapDef> vr;
+        for (const auto& kd : r) {
+            if (!usedKeysOnly || km.count(kd.id) > 0) {
+                vr.push_back(usedKeysOnly ? KeyCapDef{kd.id, kd.cap, 1.0f} : kd);
+            }
+        }
+        if (!vr.empty()) {
+            maxRowKeys = (std::max)(maxRowKeys, (int)vr.size());
+            visibleRows.push_back(std::move(vr));
+        }
+    }
+
+    float keyGap = 4.0f;
+    float unitW = 36.0f;
+    float keyH = 36.0f;
+    if (usedKeysOnly) {
+        float fitW = (kbW - keyGap * (std::max)(0, maxRowKeys - 1)) / (float)maxRowKeys;
+        unitW = (std::min)(62.0f, (std::max)(40.0f, fitW));
+        keyH = 38.0f;
+    } else {
+        float maxUnits = hasRightSide ? 13.8f : 6.75f;
+        keyGap = 3.5f;
+        unitW = (kbW - keyGap * (hasRightSide ? 13.0f : 6.0f)) / maxUnits;
+        keyH = (std::min)(40.0f, (std::max)(29.0f, unitW * 0.84f));
+    }
+    float fnH = keyH * 0.68f;
+
+    float kbHeight = 0.0f;
+    for (size_t ri = 0; ri < visibleRows.size(); ++ri) {
+        bool isFn = (!usedKeysOnly && hasFnRow && ri == 0);
+        kbHeight += (isFn ? fnH : keyH) + (ri + 1 < visibleRows.size() ? keyGap : 0.0f);
+    }
+    float mainH = hasKbOrMouse ? ((std::max)(kbHeight, hasMouse ? 188.0f : 0.0f) + 8.0f) : 0.0f;
+    float padH = (hasPad || (interactive && !usedKeysOnly)) ? DrawGamepadDiagram(g, km, x, y + mainH, totalW, draw, interactive, hits, scrollOffset) : 0.0f;
     float totalH = mainH + padH;
 
     if (!draw || !hasKbOrMouse) return totalH;
 
     FontFamily ff(L"Microsoft YaHei UI");
-    Font capFont(&ff, (std::max)(9.0f, keyH * 0.27f), FontStyleBold, UnitPixel);
-    Font lblFont(&ff, (std::max)(8.5f, keyH * 0.25f), FontStyleRegular, UnitPixel);
-    Font fnLblFont(&ff, (std::max)(8.0f, fnH * 0.36f), FontStyleBold, UnitPixel);
+    Font capFont(&ff, (std::max)(9.5f, keyH * 0.27f), FontStyleBold, UnitPixel);
+    Font lblFont(&ff, (std::max)(9.0f, keyH * 0.26f), FontStyleRegular, UnitPixel);
+    Font fnLblFont(&ff, (std::max)(8.5f, fnH * 0.36f), FontStyleBold, UnitPixel);
     Font mDescFont(&ff, 10.0f, FontStyleRegular, UnitPixel);
 
     auto drawKey = [&](float kx, float ky, float kw, float kh, const wchar_t* id, const wchar_t* cap, bool isFn) {
@@ -389,46 +438,18 @@ inline float DrawKeyMouseDiagram(
     };
 
     float cy = y;
-    if (hasFnRow) {
-        std::vector<KeyCapDef> fnRow = {{L"esc",L"Esc",1.0f},{L"f1",L"F1",1.0f},{L"f2",L"F2",1.0f},{L"f3",L"F3",1.0f},{L"f4",L"F4",1.0f}};
-        if (hasRightSide) { fnRow.push_back({L"f5",L"F5",1.0f}); fnRow.push_back({L"f6",L"F6",1.0f}); }
+    for (size_t ri = 0; ri < visibleRows.size(); ++ri) {
+        bool isFn = (!usedKeysOnly && hasFnRow && ri == 0);
+        float rh = isFn ? fnH : keyH;
         float cx = x;
-        for (size_t i = 0; i < fnRow.size(); ++i) {
-            float kw = fnRow[i].u * unitW + (i == 0 ? 0.0f : 6.0f);
-            if (i == 1) cx += unitW * 0.35f;
-            drawKey(cx, cy, kw, fnH, fnRow[i].id, fnRow[i].cap, true);
+        for (size_t ci = 0; ci < visibleRows[ri].size(); ++ci) {
+            const auto& kd = visibleRows[ri][ci];
+            float kw = kd.u * unitW + (isFn && ci > 0 ? 6.0f : 0.0f);
+            if (isFn && ci == 1) cx += unitW * 0.35f;
+            drawKey(cx, cy, kw, rh, kd.id, kd.cap, isFn);
             cx += kw + keyGap;
         }
-        cy += fnH + keyGap;
-    }
-
-    std::vector<std::vector<KeyCapDef>> rows;
-    if (!hasRightSide) {
-        rows = {
-            {{L"`",L"`",0.75f},{L"1",L"1",1.0f},{L"2",L"2",1.0f},{L"3",L"3",1.0f},{L"4",L"4",1.0f},{L"5",L"5",1.0f}},
-            {{L"tab",L"Tab",1.25f},{L"q",L"Q",1.0f},{L"w",L"W",1.0f},{L"e",L"E",1.0f},{L"r",L"R",1.0f},{L"t",L"T",1.0f}},
-            {{L"caps",L"Caps",1.55f},{L"a",L"A",1.0f},{L"s",L"S",1.0f},{L"d",L"D",1.0f},{L"f",L"F",1.0f},{L"g",L"G",1.0f}},
-            {{L"shift",L"Shift",1.95f},{L"z",L"Z",1.0f},{L"x",L"X",1.0f},{L"c",L"C",1.0f},{L"v",L"V",1.0f}},
-            {{L"ctrl",L"Ctrl",1.25f},{L"alt",L"Alt",1.25f},{L"space",L"Space",3.8f}}
-        };
-    } else {
-        rows = {
-            {{L"1",L"1",1.0f},{L"2",L"2",1.0f},{L"3",L"3",1.0f},{L"4",L"4",1.0f},{L"5",L"5",1.0f},{L"6",L"6",1.0f},{L"7",L"7",1.0f},{L"8",L"8",1.0f},{L"9",L"9",1.0f},{L"0",L"0",1.0f}},
-            {{L"tab",L"Tab",1.2f},{L"q",L"Q",1.0f},{L"w",L"W",1.0f},{L"e",L"E",1.0f},{L"r",L"R",1.0f},{L"t",L"T",1.0f},{L"y",L"Y",1.0f},{L"u",L"U",1.0f},{L"i",L"I",1.0f},{L"o",L"O",1.0f},{L"p",L"P",1.0f},{L"[",L"[",1.0f},{L"]",L"]",1.0f}},
-            {{L"caps",L"Caps",1.45f},{L"a",L"A",1.0f},{L"s",L"S",1.0f},{L"d",L"D",1.0f},{L"f",L"F",1.0f},{L"g",L"G",1.0f},{L"h",L"H",1.0f},{L"j",L"J",1.0f},{L"k",L"K",1.0f},{L"l",L"L",1.0f}},
-            {{L"shift",L"Shift",1.8f},{L"z",L"Z",1.0f},{L"x",L"X",1.0f},{L"c",L"C",1.0f},{L"v",L"V",1.0f},{L"b",L"B",1.0f},{L"n",L"N",1.0f},{L"m",L"M",1.0f}},
-            {{L"ctrl",L"Ctrl",1.2f},{L"alt",L"Alt",1.2f},{L"space",L"Space",4.4f}}
-        };
-    }
-
-    for (const auto& row : rows) {
-        float cx = x;
-        for (const auto& kd : row) {
-            float kw = kd.u * unitW;
-            drawKey(cx, cy, kw, keyH, kd.id, kd.cap, false);
-            cx += kw + keyGap;
-        }
-        cy += keyH + keyGap;
+        cy += rh + keyGap;
     }
 
     if (hasMouse) {
@@ -508,7 +529,7 @@ inline float DrawKeyMouseDiagram(
 inline float MeasureAndDrawPage(
     Gdiplus::Graphics& g, const Sheet& sheet, int pageIdx,
     float x, float y, float w, float basePx,
-    bool draw, bool compact, bool interactive,
+    bool draw, bool compact, bool interactive, bool usedKeysOnly,
     ViewFilter filter, std::vector<HitRect>& hits, float scrollOffset
 ) {
     using namespace Gdiplus;
@@ -520,7 +541,7 @@ inline float MeasureAndDrawPage(
     Pen divPen(Color(70, 185, 139, 255), 1.0f), rowPen(Color(38, 255, 255, 255), 1.0f);
 
     if (filter != ViewFilter::Text && (!page.keymap.empty() || interactive)) {
-        float dh = DrawKeyMouseDiagram(g, page, x, curY, w, draw, interactive, hits, scrollOffset);
+        float dh = DrawKeyMouseDiagram(g, page, x, curY, w, draw, interactive, usedKeysOnly, hits, scrollOffset);
         curY += dh + 6.0f;
         if (filter == ViewFilter::Diagram && !page.keymap.empty()) return curY - y;
     }
@@ -581,8 +602,19 @@ inline void ComputeWindowSize(const std::vector<Sheet>& sheets, RenderState& st,
     int pIdx = (std::max)(0, (std::min)(st.pageIdx, (int)sh.pages.size() - 1));
     const auto& km = sh.pages.empty() ? std::map<std::wstring, std::wstring>{} : sh.pages[pIdx].keymap;
     bool hasRight = HasAnyKey(km, {L"6",L"7",L"8",L"9",L"0",L"y",L"u",L"i",L"o",L"p",L"[",L"]",L"h",L"j",L"k",L"l",L"n",L"m"});
-    int minW = km.empty() ? 380 : (hasRight ? 640 : 480);
-    outW = km.empty() ? (std::min)(sh.width, 440) : (std::max)(sh.width, minW);
+    bool hasMouse = HasAnyKey(km, {L"mouseleft",L"mouseright",L"mousemiddle",L"mouseside1",L"mouseside2"});
+    if (st.usedKeysOnly && !km.empty()) {
+        int kbCount = 0;
+        for (const auto& kv : km) {
+            if (kv.first.rfind(L"mouse", 0) != 0 && kv.first.rfind(L"pad", 0) != 0) ++kbCount;
+        }
+        int cols = (std::min)(7, (std::max)(2, (kbCount + 2) / 3));
+        int estW = 36 + cols * 52 + (hasMouse ? 176 : 0);
+        outW = (std::min)(sh.width, (std::max)(310, estW));
+    } else {
+        int minW = km.empty() ? 380 : (hasRight ? 640 : 480);
+        outW = km.empty() ? (std::min)(sh.width, 440) : (std::max)(sh.width, minW);
+    }
 
     HDC hdc = GetDC(nullptr), mem = CreateCompatibleDC(hdc);
     BITMAPINFO bmi{}; bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bmi.bmiHeader.biWidth = 1; bmi.bmiHeader.biHeight = -1;
@@ -593,7 +625,7 @@ inline void ComputeWindowSize(const std::vector<Sheet>& sheets, RenderState& st,
         Gdiplus::Graphics g(mem);
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
         std::vector<HitRect> dummy;
-        float contentH = MeasureAndDrawPage(g, sh, pIdx, 14.0f, 38.0f, (float)(outW - 28), 11.5f, false, true, false, st.viewFilter, dummy, 0.0f);
+        float contentH = MeasureAndDrawPage(g, sh, pIdx, 14.0f, 38.0f, (float)(outW - 28), 11.5f, false, true, false, st.usedKeysOnly, st.viewFilter, dummy, 0.0f);
         int maxH = (int)(GetSystemMetrics(SM_CYSCREEN) * 0.80f);
         outH = (std::min)(maxH, (std::max)(120, (int)std::ceil(contentH + 46.0f)));
     }
@@ -679,14 +711,16 @@ inline void RenderWindow(HWND hwnd, const std::vector<Sheet>& sheets, RenderStat
 
             // Top Action Bar
             float bx = sideW + 14.0f;
-            drawBtn(RectF(bx, 14.0f, 76.0f, 26.0f), L"绑定进程", HitKind::BindProcess, 0, false, false); bx += 82.0f;
-            drawBtn(RectF(bx, 14.0f, 64.0f, 26.0f), L"+ 场景", HitKind::AddPage, 0, false, false); bx += 70.0f;
-            drawBtn(RectF(bx, 14.0f, 64.0f, 26.0f), L"+ 招式", HitKind::AddMove, 0, false, false); bx += 70.0f;
-            drawBtn(RectF(bx, 14.0f, 94.0f, 26.0f), st.watchAuto ? L"自动切游: 开" : L"自动切游: 关", HitKind::ToggleWatch, 0, st.watchAuto, false); bx += 100.0f;
-            drawBtn(RectF(bx, 14.0f, 84.0f, 26.0f), st.peekMode ? L"按住~偷看:开" : L"按住~偷看:关", HitKind::TogglePeek, 0, st.peekMode, false);
+            drawBtn(RectF(bx, 14.0f, 68.0f, 26.0f), L"绑定进程", HitKind::BindProcess, 0, false, false); bx += 73.0f;
+            drawBtn(RectF(bx, 14.0f, 56.0f, 26.0f), L"+ 场景", HitKind::AddPage, 0, false, false); bx += 61.0f;
+            drawBtn(RectF(bx, 14.0f, 56.0f, 26.0f), L"+ 招式", HitKind::AddMove, 0, false, false); bx += 61.0f;
+            drawBtn(RectF(bx, 14.0f, 84.0f, 26.0f), st.watchAuto ? L"自动切游:开" : L"自动切游:关", HitKind::ToggleWatch, 0, st.watchAuto, false); bx += 89.0f;
+            drawBtn(RectF(bx, 14.0f, 78.0f, 26.0f), st.usedKeysOnly ? L"只显已绑:开" : L"只显已绑:关", HitKind::ToggleUsedOnly, 0, st.usedKeysOnly, false); bx += 83.0f;
+            const wchar_t* peekLbl = (st.peekKeyMode == 1) ? L"偷看:按住~" : (st.peekKeyMode == 2 ? L"偷看:按住Alt" : (st.peekKeyMode == 3 ? L"偷看:按Caps" : L"偷看模式:关"));
+            drawBtn(RectF(bx, 14.0f, 84.0f, 26.0f), peekLbl, HitKind::TogglePeek, 0, st.peekKeyMode != 0, false);
 
-            drawBtn(RectF(W - 178.0f, 14.0f, 100.0f, 26.0f), L"钉在游戏角落", HitKind::PinFocus, 0, false, true);
-            drawBtn(RectF(W - 70.0f, 14.0f, 54.0f, 26.0f), L"收起", HitKind::Close, 0, false, false);
+            drawBtn(RectF(W - 172.0f, 14.0f, 96.0f, 26.0f), L"钉在游戏角落", HitKind::PinFocus, 0, false, true);
+            drawBtn(RectF(W - 68.0f, 14.0f, 52.0f, 26.0f), L"收起", HitKind::Close, 0, false, false);
 
             // Second bar: Page tabs (left) + View filter (right)
             float tx = sideW + 14.0f;
@@ -712,13 +746,13 @@ inline void RenderWindow(HWND hwnd, const std::vector<Sheet>& sheets, RenderStat
             if (!sheets.empty() && st.selectedIdx >= 0 && st.selectedIdx < (int)sheets.size()) {
                 const auto& sh = sheets[st.selectedIdx];
                 std::vector<HitRect> dummy;
-                float totalH = MeasureAndDrawPage(g, sh, st.pageIdx, contentX, contentY, contentW, 13.0f, false, false, true, st.viewFilter, dummy, 0.0f);
+                float totalH = MeasureAndDrawPage(g, sh, st.pageIdx, contentX, contentY, contentW, 13.0f, false, false, !st.usedKeysOnly, st.usedKeysOnly, st.viewFilter, dummy, 0.0f);
                 st.maxScrollY = (std::max)(0, (int)std::ceil(totalH - contentH));
                 st.scrollY = (std::max)(0, (std::min)(st.scrollY, st.maxScrollY));
 
                 g.SetClip(RectF(contentX - 4.0f, contentY, contentW + 10.0f, contentH));
                 std::vector<HitRect> bodyHits;
-                MeasureAndDrawPage(g, sh, st.pageIdx, contentX, contentY - (float)st.scrollY, contentW, 13.0f, true, false, true, st.viewFilter, bodyHits, 0.0f);
+                MeasureAndDrawPage(g, sh, st.pageIdx, contentX, contentY - (float)st.scrollY, contentW, 13.0f, true, false, !st.usedKeysOnly, st.usedKeysOnly, st.viewFilter, bodyHits, 0.0f);
                 for (const auto& bh : bodyHits) {
                     if (bh.rect.Y + bh.rect.Height > contentY && bh.rect.Y < contentY + contentH) {
                         st.hitRects.push_back(bh);
@@ -746,10 +780,15 @@ inline void RenderWindow(HWND hwnd, const std::vector<Sheet>& sheets, RenderStat
 
             StringFormat rf; rf.SetAlignment(StringAlignmentFar);
             SolidBrush hb(st.unlockedMove ? Color(255, 102, 232, 255) : Color(170, 185, 172, 204));
-            const wchar_t* hintTxt = st.unlockedMove
-                ? L"拖动摆位 · 滚轮调透明度 · F8锁回穿透"
-                : L"F8摆位 · F9隐显 · F10切页 · Alt+/编辑";
-            g.DrawString(hintTxt, -1, &subFont, PointF(W - 12.0f, 12.0f), &rf, &hb);
+            std::wstring hintTxt = L"F8摆位 · F9隐显 · F10切页 · Alt+/编辑";
+            if (st.unlockedMove && !sheets.empty() && st.selectedIdx < (int)sheets.size()) {
+                BYTE curA = 240;
+                auto pit = st.posPrefs.find(sheets[st.selectedIdx].id);
+                if (pit != st.posPrefs.end()) curA = pit->second.alpha;
+                int pct = (int)(curA * 100 / 255);
+                hintTxt = L"拖动摆位 · 滚轮透明度 " + std::to_wstring(pct) + L"% · F8锁回穿透";
+            }
+            g.DrawString(hintTxt.c_str(), -1, &subFont, PointF(W - 12.0f, 12.0f), &rf, &hb);
 
             Pen topDiv(Color(75, 185, 139, 255), 1.0f);
             g.DrawLine(&topDiv, 12.0f, 32.0f, W - 12.0f, 32.0f);
@@ -757,7 +796,7 @@ inline void RenderWindow(HWND hwnd, const std::vector<Sheet>& sheets, RenderStat
             if (!sheets.empty() && st.selectedIdx >= 0 && st.selectedIdx < (int)sheets.size()) {
                 g.SetClip(RectF(8.0f, 36.0f, W - 16.0f, H - 44.0f));
                 std::vector<HitRect> dummy;
-                MeasureAndDrawPage(g, sheets[st.selectedIdx], st.pageIdx, 14.0f, 38.0f, (float)(W - 28), 11.5f, true, true, false, st.viewFilter, dummy, 0.0f);
+                MeasureAndDrawPage(g, sheets[st.selectedIdx], st.pageIdx, 14.0f, 38.0f, (float)(W - 28), 11.5f, true, true, false, st.usedKeysOnly, st.viewFilter, dummy, 0.0f);
                 g.ResetClip();
             }
         }
