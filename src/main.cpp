@@ -25,6 +25,7 @@ static const wchar_t* kMutexName = L"Local\\Keyveil_SingleInstance_Mutex";
 static const ULONG_PTR kIpcCmdMagic = 0x4B564C31; // "KVL1"
 static const int kHotKeyToggleBrowse = 1; // Alt + /
 static const int kHotKeyToggleFocus  = 2; // F9
+static const int kHotKeyCycleView    = 3; // F10
 static const UINT_PTR kTimerWatch    = 1;
 
 enum class RunMode {
@@ -383,6 +384,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 else if (g_app.runMode == RunMode::FollowExe || g_app.watchAuto) HandleTick();
                 else ShowOverlay(false);
             }
+        } else if (wp == kHotKeyCycleView) {
+            int next = ((int)g_app.render.viewFilter + 1) % 3;
+            g_app.render.viewFilter = (keyveil::ViewFilter)next;
+            g_app.render.scrollY = 0;
+            if (g_app.visible) ShowOverlay(g_app.render.browseMode);
         }
         return 0;
     case WM_TIMER:
@@ -428,6 +434,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         ShowOverlay(false);
                     } else if (hr.kind == 3) {
                         DismissBrowse();
+                    } else if (hr.kind == 4) {
+                        g_app.render.viewFilter = (keyveil::ViewFilter)hr.index;
+                        g_app.render.scrollY = 0;
+                        ShowOverlay(true);
                     }
                     break;
                 }
@@ -437,6 +447,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         UnregisterHotKey(hwnd, kHotKeyToggleBrowse);
         UnregisterHotKey(hwnd, kHotKeyToggleFocus);
+        UnregisterHotKey(hwnd, kHotKeyCycleView);
         KillTimer(hwnd, kTimerWatch);
         PostQuitMessage(0);
         return 0;
@@ -488,11 +499,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     g_app.hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW,
         kWndClass, L"Keyveil", WS_POPUP,
-        0, 0, 860, 580, nullptr, nullptr, hInst, nullptr
+        0, 0, 940, 620, nullptr, nullptr, hInst, nullptr
     );
 
     RegisterHotKey(g_app.hwnd, kHotKeyToggleBrowse, MOD_ALT, VK_OEM_2);
     RegisterHotKey(g_app.hwnd, kHotKeyToggleFocus, 0, VK_F9);
+    RegisterHotKey(g_app.hwnd, kHotKeyCycleView, 0, VK_F10);
     SetTimer(g_app.hwnd, kTimerWatch, 180, nullptr);
 
     int nArgs = 0;

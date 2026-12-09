@@ -37,16 +37,17 @@ enum class BlockKind {
 struct Block {
     BlockKind kind = BlockKind::Paragraph;
     bool isTableHeader = false;
-    std::vector<std::vector<InlineSpan>> cells; // 1 cell for normal blocks, N cells for TableRow
+    std::vector<std::vector<InlineSpan>> cells;
 };
 
 struct Sheet {
-    std::wstring id;        // file stem
+    std::wstring id;
     std::wstring path;
-    std::wstring title;     // from frontmatter title, first H1, or id
-    std::vector<std::wstring> processes; // bound exe names (lowercase)
-    std::wstring position = L"bottom-right"; // bottom-right | top-right | bottom-left | top-left | center
-    int width = 360;
+    std::wstring title;
+    std::vector<std::wstring> processes;
+    std::wstring position = L"bottom-right";
+    int width = 480;
+    std::map<std::wstring, std::wstring> keymap; // normalized key id -> action label
     std::vector<Block> blocks;
 };
 
@@ -68,6 +69,23 @@ inline std::wstring Trim(const std::wstring& s) {
 inline std::wstring ToLower(std::wstring s) {
     std::transform(s.begin(), s.end(), s.begin(), ::towlower);
     return s;
+}
+
+inline std::wstring NormalizeKeyId(const std::wstring& raw) {
+    std::wstring k = ToLower(Trim(raw));
+    static const std::map<std::wstring, std::wstring> kAliases = {
+        {L"lshift", L"shift"}, {L"leftshift", L"shift"},
+        {L"lctrl", L"ctrl"}, {L"leftctrl", L"ctrl"}, {L"control", L"ctrl"},
+        {L"lalt", L"alt"}, {L"leftalt", L"alt"},
+        {L"空格", L"space"}, {L"spacebar", L"space"},
+        {L"左键", L"mouseleft"}, {L"lmb", L"mouseleft"}, {L"mouse1", L"mouseleft"}, {L"leftclick", L"mouseleft"},
+        {L"右键", L"mouseright"}, {L"rmb", L"mouseright"}, {L"mouse2", L"mouseright"}, {L"rightclick", L"mouseright"},
+        {L"中键", L"mousemiddle"}, {L"mmb", L"mousemiddle"}, {L"mouse3", L"mousemiddle"}, {L"wheel", L"mousemiddle"}, {L"滚轮", L"mousemiddle"},
+        {L"侧键后", L"mouseside1"}, {L"侧后", L"mouseside1"}, {L"xbutton1", L"mouseside1"}, {L"mouse4", L"mouseside1"}, {L"mouseback", L"mouseside1"},
+        {L"侧键前", L"mouseside2"}, {L"侧前", L"mouseside2"}, {L"xbutton2", L"mouseside2"}, {L"mouse5", L"mouseside2"}, {L"mouseforward", L"mouseside2"}
+    };
+    auto it = kAliases.find(k);
+    return (it != kAliases.end()) ? it->second : k;
 }
 
 inline bool TryMatchToken(const std::wstring& name, InlineSpan& out) {
@@ -225,7 +243,6 @@ inline Sheet ParseMarkdownFile(const std::wstring& path) {
     }
 
     size_t idx = 0;
-    // Optional YAML-like frontmatter
     if (!lines.empty() && Trim(lines[0]) == L"---") {
         size_t endFm = 1;
         while (endFm < lines.size() && Trim(lines[endFm]) != L"---") ++endFm;
@@ -241,7 +258,7 @@ inline Sheet ParseMarkdownFile(const std::wstring& path) {
                 } else if (key == L"position" && !val.empty()) {
                     sheet.position = ToLower(val);
                 } else if (key == L"width" && !val.empty()) {
-                    try { sheet.width = (std::max)(260, (std::min)(760, std::stoi(val))); } catch (...) {}
+                    try { sheet.width = (std::max)(340, (std::min)(820, std::stoi(val))); } catch (...) {}
                 } else if (key == L"process" && !val.empty()) {
                     std::wstringstream pss(val);
                     std::wstring p;
@@ -257,11 +274,29 @@ inline Sheet ParseMarkdownFile(const std::wstring& path) {
 
     bool inTable = false;
     bool inCodeFence = false;
+    bool inKeymapFence = false;
     for (; idx < lines.size(); ++idx) {
         std::wstring t = Trim(lines[idx]);
         if (t.rfind(L"```", 0) == 0) {
-            inCodeFence = !inCodeFence;
+            std::wstring lang = ToLower(Trim(t.substr(3)));
+            if (!inCodeFence && !inKeymapFence) {
+                if (lang == L"keymap") inKeymapFence = true;
+                else inCodeFence = true;
+            } else {
+                inCodeFence = false;
+                inKeymapFence = false;
+            }
             inTable = false;
+            continue;
+        }
+        if (inKeymapFence) {
+            if (t.empty() || t[0] == L'#') continue;
+            size_t eq = t.find(L'=');
+            if (eq != std::wstring::npos) {
+                std::wstring k = NormalizeKeyId(t.substr(0, eq));
+                std::wstring v = Trim(t.substr(eq + 1));
+                if (!k.empty() && !v.empty()) sheet.keymap[k] = v;
+            }
             continue;
         }
         if (inCodeFence) {

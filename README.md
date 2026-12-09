@@ -1,59 +1,53 @@
 # Keyveil
 
-> 轻量、零依赖的 Windows 原生 Markdown 游戏键位 / 出招表悬浮层（Key + Veil）。
+> 轻量、零依赖的 Windows 原生 **键鼠透视图 + 出招表** 悬浮层（Key + Veil）。
 
-灵感源自 Linux Wayland 下的 [lutris/arcana](https://github.com/lutris/arcana)，专为 Windows（边框/无边框窗口全屏游戏及桌面高效工具）重制，采用原生 C++ Win32 + GDI+ `UpdateLayeredWindow` 渲染，单文件编译零外部运行库依赖。
+灵感源自 Linux Wayland 下的 [lutris/arcana](https://github.com/lutris/arcana)，专为 Windows 游戏与高效工具打造，采用原生 C++ Win32 + GDI+ `UpdateLayeredWindow` 渲染，单文件编译零外部运行库依赖。
 
 ## 核心特性
-- **纯 Markdown 数据源**：每个游戏或工具对应 `sheets/*.md` 中的一个文件，即写即生效。
-- **内置键帽与街机矢量图标**：
-  - 行内反引号 `` `R` `` / `` `Ctrl+S` `` 自动渲染为高亮圆角键帽；
-  - 支持方向与拳脚短码（`:up: :down: :back: :fwd: :uf: :ub: :df: :db:` 与 `:lp: :mp: :hp: :fp: :bp: :punch: :lk: :mk: :hk: :fk: :bk: :kick:`），矢量绘制无惧高 DPI 缩放。
-- **双模式随心切换**：
-  - **全览模式（Browse）**：居中暗紫卡片，左侧切换所有卡片，支持滚轮阅读、`↑/↓` 切换、`Esc` 收起，点击 **「钉在游戏角落」** 即刻转为浮窗。
-  - **专注角落浮窗（Focused HUD）**：无边框半透明置顶贴附屏幕四角，带 `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` **完全鼠标穿透且不抢游戏焦点**。
-- **游戏进程自动联动**：在 Markdown 头部 Frontmatter 绑定 `process: Game.exe`，可通过 `--watch` 多游戏自动切换或 `--follow Game.exe` 随游戏生命周期退出（零后台残留）。
+- **实时键盘 & 鼠标物理透视图**：在 Markdown 里用 ```` ```keymap ```` 代码块声明按键功能，软件自动渲染出键盘区物理键帽布局 + 鼠标俯视透视图（含左/右/中/前侧/后侧按键引线标注），一眼看清每颗键的位置与作用。
+- **出招表 & 矢量指令同屏 / 一键切换**：支持 Markdown 表格、键帽胶囊 `` `R` `` 与街机矢量方向/拳脚图标（`:up: :down: :back: :fwd: :df: :lp: :mp: :hp: :lk: :mk: :hk:`），按 `F10` 或顶部标签即可在「全部 / 键鼠透视 / 出招说明」之间秒切。
+- **多游戏自动切换与穿透浮窗**：
+  - **全览模式（Browse）**：左侧切换所有游戏卡片，支持滚轮与 `↑/↓`，点击「钉在游戏角落」转为角落浮窗。
+  - **专注角落浮窗（Focused HUD）**：半透明无边框置顶 + `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` **完全鼠标穿透不抢焦点**；通过 Frontmatter 绑定 `process: Game.exe` 可配合 `--watch` 自动识别前台游戏切换，或 `--follow Game.exe` 随游戏退出自动销毁。
 
-## Markdown 卡片示例
-```markdown
+## Markdown 卡片写法示例
+````markdown
 ---
-title: 街头霸王5 · 出招速查
-process: StreetFighterV.exe
+title: 侍道4 · 键鼠透视与招式
+process: WayOfTheSamurai4.exe
 position: bottom-right
-width: 370
+width: 500
 ---
 
-# 街头霸王5 · 基础与指令
+# 侍道4 · 键鼠透视与招式
 
-## 经典指令
-| 招式 | 指令 |
-|------|------|
-| 波动拳 | :down: :df: :fwd: + :punch: |
-| 升龙拳 | :fwd: :down: :df: + :punch: |
+```keymap
+W = 前进
+R = 拔收刀
+MouseLeft = 轻击(长按重)
+MouseRight = 防御
+MouseSide1 = 重击
+MouseSide2 = 拾取
 ```
 
-## 常用命令行参数与热键
-| 命令 | 说明 |
+## 常用连招
+- **破防连段** — `C` 破防接 `V` 重击
+````
+
+## 常用命令行与热键
+| 命令 / 热键 | 说明 |
 |------|------|
-| `keyveil` | 打开全览浏览窗口（默认关闭即退，不驻留后台） |
-| `keyveil <sheet>` | 以角落穿透浮窗模式打开指定卡片（如 `keyveil vim`） |
-| `keyveil <sheet> --follow <exe>` | 跟随指定游戏进程，仅游戏在前台时显示，游戏退出自动退出 |
-| `keyveil --watch` | 自动监听当前前台进程，匹配对应 `process:` 的卡片并切换 |
-| `keyveil --toggle` / `--hide` / `--quit` | 通过单实例 IPC 切换显隐 / 后台待命 / 彻底退出 |
-
-* **全局热键**：`Alt + /` 呼出或收起全览面板；`F9` 在穿透浮窗模式下快速隐藏/恢复显示。
-
-## 卡片查找优先级
-1. 环境变量 `KEYVEIL_DIR`
-2. 程序同级目录 `sheets\` 或 `cheatsheets\`
-3. 当前工作目录 `sheets\`
-4. `%USERPROFILE%\.config\keyveil\sheets`
+| `keyveil` | 打开全览窗口浏览与切换所有卡片（默认关闭即退） |
+| `keyveil <sheet>` | 以穿透浮窗模式打开指定卡片 |
+| `keyveil <sheet> --follow <exe>` | 跟随指定游戏进程，前台显示、切出隐藏、游戏退出自动退出 |
+| `keyveil --watch` | 自动监听前台游戏并切出对应卡片 |
+| `Alt + /` / `F9` / `F10` | 呼出全览 / 显隐角落浮窗 / 切换透视图与出招表 |
 
 ## 编译（MinGW-w64 / GCC）
-运行根目录 `build.bat`，或执行：
 ```bat
-g++ -O2 -std=c++17 -mwindows -municode -static src\main.cpp -o keyveil.exe -lgdiplus -luser32 -lgdi32 -lshell32
+build.bat
 ```
 
 ## 致谢
-* 理念与图标Token设计灵感来自 [lutris/arcana](https://github.com/lutris/arcana)
+* 理念与图标 Token 设计灵感来自 [lutris/arcana](https://github.com/lutris/arcana)
