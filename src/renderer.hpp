@@ -193,17 +193,17 @@ inline float DrawKeyMouseDiagram(
     if (sheet.keymap.empty()) return 0.0f;
 
     const auto& km = sheet.keymap;
-    bool hasRightSide = HasAnyKey(km, {L"6",L"7",L"8",L"9",L"0",L"y",L"u",L"i",L"o",L"p",L"h",L"j",L"k",L"l",L"n",L"m"});
+    bool hasRightSide = HasAnyKey(km, {L"6",L"7",L"8",L"9",L"0",L"y",L"u",L"i",L"o",L"p",L"[",L"]",L"h",L"j",L"k",L"l",L"n",L"m"});
     bool hasMouse = HasAnyKey(km, {L"mouseleft",L"mouseright",L"mousemiddle",L"mouseside1",L"mouseside2"});
     bool hasFnRow = HasAnyKey(km, {L"esc",L"f1",L"f2",L"f3",L"f4",L"f5",L"f6"});
 
-    float mouseAreaW = hasMouse ? (std::max)(156.0f, totalW * 0.34f) : 0.0f;
-    float gapKbMouse = hasMouse ? 14.0f : 0.0f;
+    float mouseAreaW = hasMouse ? (std::max)(156.0f, totalW * 0.31f) : 0.0f;
+    float gapKbMouse = hasMouse ? 12.0f : 0.0f;
     float kbW = totalW - mouseAreaW - gapKbMouse;
 
-    float maxUnits = hasRightSide ? 11.8f : 6.75f;
+    float maxUnits = hasRightSide ? 13.8f : 6.75f;
     float keyGap = 3.5f;
-    float unitW = (kbW - keyGap * (hasRightSide ? 11.0f : 6.0f)) / maxUnits;
+    float unitW = (kbW - keyGap * (hasRightSide ? 13.0f : 6.0f)) / maxUnits;
     float keyH = (std::min)(40.0f, (std::max)(30.0f, unitW * 0.84f));
     float fnH = keyH * 0.66f;
 
@@ -292,7 +292,7 @@ inline float DrawKeyMouseDiagram(
     } else {
         rows = {
             {{L"1",L"1",1.0f},{L"2",L"2",1.0f},{L"3",L"3",1.0f},{L"4",L"4",1.0f},{L"5",L"5",1.0f},{L"6",L"6",1.0f},{L"7",L"7",1.0f},{L"8",L"8",1.0f},{L"9",L"9",1.0f},{L"0",L"0",1.0f}},
-            {{L"tab",L"Tab",1.2f},{L"q",L"Q",1.0f},{L"w",L"W",1.0f},{L"e",L"E",1.0f},{L"r",L"R",1.0f},{L"t",L"T",1.0f},{L"y",L"Y",1.0f},{L"u",L"U",1.0f},{L"i",L"I",1.0f},{L"o",L"O",1.0f},{L"p",L"P",1.0f}},
+            {{L"tab",L"Tab",1.2f},{L"q",L"Q",1.0f},{L"w",L"W",1.0f},{L"e",L"E",1.0f},{L"r",L"R",1.0f},{L"t",L"T",1.0f},{L"y",L"Y",1.0f},{L"u",L"U",1.0f},{L"i",L"I",1.0f},{L"o",L"O",1.0f},{L"p",L"P",1.0f},{L"[",L"[",1.0f},{L"]",L"]",1.0f}},
             {{L"caps",L"Caps",1.45f},{L"a",L"A",1.0f},{L"s",L"S",1.0f},{L"d",L"D",1.0f},{L"f",L"F",1.0f},{L"g",L"G",1.0f},{L"h",L"H",1.0f},{L"j",L"J",1.0f},{L"k",L"K",1.0f},{L"l",L"L",1.0f}},
             {{L"shift",L"Shift",1.8f},{L"z",L"Z",1.0f},{L"x",L"X",1.0f},{L"c",L"C",1.0f},{L"v",L"V",1.0f},{L"b",L"B",1.0f},{L"n",L"N",1.0f},{L"m",L"M",1.0f}},
             {{L"ctrl",L"Ctrl",1.2f},{L"alt",L"Alt",1.2f},{L"space",L"Space",4.4f}}

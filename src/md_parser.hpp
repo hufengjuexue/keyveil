@@ -82,7 +82,9 @@ inline std::wstring NormalizeKeyId(const std::wstring& raw) {
         {L"右键", L"mouseright"}, {L"rmb", L"mouseright"}, {L"mouse2", L"mouseright"}, {L"rightclick", L"mouseright"},
         {L"中键", L"mousemiddle"}, {L"mmb", L"mousemiddle"}, {L"mouse3", L"mousemiddle"}, {L"wheel", L"mousemiddle"}, {L"滚轮", L"mousemiddle"},
         {L"侧键后", L"mouseside1"}, {L"侧后", L"mouseside1"}, {L"xbutton1", L"mouseside1"}, {L"mouse4", L"mouseside1"}, {L"mouseback", L"mouseside1"},
-        {L"侧键前", L"mouseside2"}, {L"侧前", L"mouseside2"}, {L"xbutton2", L"mouseside2"}, {L"mouse5", L"mouseside2"}, {L"mouseforward", L"mouseside2"}
+        {L"侧键前", L"mouseside2"}, {L"侧前", L"mouseside2"}, {L"xbutton2", L"mouseside2"}, {L"mouse5", L"mouseside2"}, {L"mouseforward", L"mouseside2"},
+        {L"lbracket", L"["}, {L"oemopenbrackets", L"["},
+        {L"rbracket", L"]"}, {L"oemclosebrackets", L"]"}
     };
     auto it = kAliases.find(k);
     return (it != kAliases.end()) ? it->second : k;
